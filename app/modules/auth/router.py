@@ -5,6 +5,7 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, require_roles
+from app.core.rate_limit import rate_limit
 from app.modules.auth.models import User, UserRole
 from app.modules.auth.schemas import (
     AdminCreateUserRequest,
@@ -20,17 +21,30 @@ from app.modules.auth.service import AuthService
 router = APIRouter(tags=["Authentication & Users"])
 
 
-@router.post("/auth/register", response_model=UserResponse, status_code=status.HTTP_201_CREATED)
+@router.post(
+    "/auth/register",
+    response_model=UserResponse,
+    status_code=status.HTTP_201_CREATED,
+    dependencies=[Depends(rate_limit("auth_register", max_requests=20, window_seconds=60))],
+)
 def register(payload: RegisterRequest, db: Session = Depends(get_db)) -> User:
     return AuthService(db).register_public_user(payload)
 
 
-@router.post("/auth/login", response_model=TokenResponse)
+@router.post(
+    "/auth/login",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("auth_login", max_requests=20, window_seconds=60))],
+)
 def login(payload: LoginRequest, db: Session = Depends(get_db)) -> TokenResponse:
     return AuthService(db).authenticate(payload.email, payload.password)
 
 
-@router.post("/auth/refresh", response_model=TokenResponse)
+@router.post(
+    "/auth/refresh",
+    response_model=TokenResponse,
+    dependencies=[Depends(rate_limit("auth_refresh", max_requests=30, window_seconds=60))],
+)
 def refresh_token(payload: RefreshTokenRequest, db: Session = Depends(get_db)) -> TokenResponse:
     return AuthService(db).refresh(payload.refresh_token)
 

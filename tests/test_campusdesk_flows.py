@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import time
 from fastapi.testclient import TestClient
 
 from app.core.config import get_settings
@@ -12,9 +13,11 @@ from tests.conftest import auth_header
 def _n8n_headers(payload: dict) -> dict[str, str]:
     settings = get_settings()
     raw = json.dumps(payload).encode("utf-8")
+    ts = str(int(time.time()))
     return {
         "X-Service-Token": settings.n8n_service_token,
-        "X-CampusDesk-Signature": sign_n8n_payload(raw, settings.n8n_webhook_secret),
+        "X-CampusDesk-Timestamp": ts,
+        "X-CampusDesk-Signature": sign_n8n_payload(raw, settings.n8n_webhook_secret, timestamp=ts),
         "Content-Type": "application/json",
     }
 

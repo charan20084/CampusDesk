@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import secrets
+import uuid
 from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
@@ -10,6 +11,9 @@ from app.core.security import create_access_token, hash_password, hash_token, ve
 from app.modules.auth.models import RefreshToken, User, UserRole
 from app.modules.auth.repository import RefreshTokenRepository, UserRepository
 from app.modules.auth.schemas import AdminCreateUserRequest, RegisterRequest, TokenResponse
+
+# Precomputed static scrypt hash used to equalize timing when an email is not found
+_DUMMY_PASSWORD_HASH = "scrypt$AAAAAAAAAAAAAAAAAAAAAA$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
 
 
 class AuthService:
@@ -67,7 +71,10 @@ class AuthService:
 
     def authenticate(self, email: str, password: str) -> TokenResponse:
         user = self.users.get_by_email(email)
-        if not user or not verify_password(password, user.password_hash):
+        if not user:
+            verify_password(password, _DUMMY_PASSWORD_HASH)
+            raise UnauthorizedError("Invalid email or password")
+        if not verify_password(password, user.password_hash):
             raise UnauthorizedError("Invalid email or password")
         if not user.is_active:
             raise ForbiddenError("User account is inactive")
@@ -76,8 +83,13 @@ class AuthService:
 
     def refresh(self, raw_refresh_token: str) -> TokenResponse:
         token_record = self.tokens.get_by_hash(hash_token(raw_refresh_token))
-        if not token_record or token_record.revoked_at is not None:
+        if not token_record:
             raise UnauthorizedError("Invalid or revoked refresh token")
+        if token_record.revoked_at is not None:
+            # Genuine reuse of an already-rotated token: revoke only this token family
+            self.tokens.revoke_family(token_record.family_id)
+            raise UnauthorizedError("Refresh token reuse detected; session family revoked")
+
         expires_at = token_record.expires_at
         if expires_at.tzinfo is None:
             expires_at = expires_at.replace(tzinfo=timezone.utc)
@@ -88,8 +100,25 @@ class AuthService:
         if not user or not user.is_active:
             raise ForbiddenError("User account is inactive or missing")
 
-        self.tokens.revoke(token_record)
-        return self._issue_tokens(user)
+        access_token = create_access_token(subject=user.id, role=user.role.value)
+        raw_refresh = secrets.token_urlsafe(48)
+        new_record = RefreshToken(
+            user_id=user.id,
+            family_id=token_record.family_id,
+            token_hash=hash_token(raw_refresh),
+            expires_at=datetime.now(timezone.utc) + timedelta(days=self.settings.refresh_token_expire_days),
+        )
+
+        # Atomically revoke old token and insert replacement in one transaction.
+        # If a concurrent request rotated it first, reject without revoking the winner's new token.
+        if not self.tokens.rotate_token(token_record.id, new_record):
+            raise UnauthorizedError("Invalid or revoked refresh token")
+
+        return TokenResponse(
+            access_token=access_token,
+            refresh_token=raw_refresh,
+            expires_in=self.settings.access_token_expire_minutes * 60,
+        )
 
     def logout(self, raw_refresh_token: str) -> None:
         token_record = self.tokens.get_by_hash(hash_token(raw_refresh_token))
@@ -110,13 +139,17 @@ class AuthService:
         if user.id == actor_id and not is_active:
             raise ValidationError("Administrators cannot deactivate their own account")
         user.is_active = is_active
-        return self.users.save(user)
+        updated = self.users.save(user)
+        if not is_active:
+            self.tokens.revoke_all_for_user(user.id)
+        return updated
 
-    def _issue_tokens(self, user: User) -> TokenResponse:
+    def _issue_tokens(self, user: User, family_id: str | None = None) -> TokenResponse:
         access_token = create_access_token(subject=user.id, role=user.role.value)
         raw_refresh = secrets.token_urlsafe(48)
         refresh_record = RefreshToken(
             user_id=user.id,
+            family_id=family_id or str(uuid.uuid4()),
             token_hash=hash_token(raw_refresh),
             expires_at=datetime.now(timezone.utc) + timedelta(days=self.settings.refresh_token_expire_days),
         )

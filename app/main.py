@@ -18,6 +18,7 @@ from app.api.router import api_router
 
 def create_app() -> FastAPI:
     settings = get_settings()
+    settings.validate_production_secrets()
     app = FastAPI(
         title=settings.app_name,
         version="1.0.0",

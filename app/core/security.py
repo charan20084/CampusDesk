@@ -103,8 +103,15 @@ def decode_access_token(token: str) -> dict[str, Any]:
         raise ValueError("Invalid token format")
 
     header_b64, payload_b64, sig_b64 = parts
-    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
+    try:
+        header = json.loads(_b64url_decode(header_b64).decode("utf-8"))
+    except Exception as exc:
+        raise ValueError("Malformed token header") from exc
 
+    if not isinstance(header, dict) or header.get("alg") != "HS256" or header.get("typ") != "JWT":
+        raise ValueError("Unsupported or invalid token algorithm/type")
+
+    signing_input = f"{header_b64}.{payload_b64}".encode("ascii")
     expected_sig = hmac.new(
         settings.jwt_secret_key.encode("utf-8"),
         signing_input,
@@ -121,9 +128,21 @@ def decode_access_token(token: str) -> dict[str, Any]:
     except Exception as exc:
         raise ValueError("Malformed token payload") from exc
 
+    if not isinstance(payload, dict):
+        raise ValueError("Malformed token payload")
+
+    now_ts = datetime.now(timezone.utc).timestamp()
     exp = payload.get("exp")
-    if not isinstance(exp, int) or datetime.now(timezone.utc).timestamp() > exp:
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or now_ts >= exp:
         raise ValueError("Token has expired")
+
+    iat = payload.get("iat")
+    if isinstance(iat, bool) or not isinstance(iat, (int, float)) or iat > now_ts + 60:
+        raise ValueError("Invalid token issued-at claim")
+
+    nbf = payload.get("nbf")
+    if nbf is not None and (isinstance(nbf, bool) or not isinstance(nbf, (int, float)) or nbf > now_ts + 60):
+        raise ValueError("Token is not yet valid")
 
     if payload.get("type") != "access":
         raise ValueError("Invalid token type")
@@ -131,14 +150,20 @@ def decode_access_token(token: str) -> dict[str, Any]:
     return payload
 
 
-def sign_n8n_payload(raw_body: bytes, secret: str) -> str:
-    """Compute HMAC-SHA256 hex signature for n8n webhook payloads."""
-    return hmac.new(secret.encode("utf-8"), raw_body, hashlib.sha256).hexdigest()
+def sign_n8n_payload(raw_body: bytes, secret: str, timestamp: str) -> str:
+    """Compute HMAC-SHA256 hex signature over canonical `<timestamp>.<raw_body>`."""
+    canonical = f"{timestamp}.".encode("utf-8") + raw_body
+    return hmac.new(secret.encode("utf-8"), canonical, hashlib.sha256).hexdigest()
 
 
-def verify_n8n_signature(raw_body: bytes, provided_signature: str | None, secret: str) -> bool:
-    """Verify an HMAC-SHA256 signature sent by n8n."""
-    if not provided_signature:
+def verify_n8n_signature(
+    raw_body: bytes,
+    provided_signature: str | None,
+    secret: str,
+    timestamp: str | None,
+) -> bool:
+    """Verify an HMAC-SHA256 signature sent by n8n over `<timestamp>.<raw_body>`."""
+    if not provided_signature or not timestamp:
         return False
-    expected = sign_n8n_payload(raw_body, secret)
+    expected = sign_n8n_payload(raw_body, secret, timestamp)
     return hmac.compare_digest(expected, provided_signature.strip())

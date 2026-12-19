@@ -4,7 +4,7 @@ from fastapi import APIRouter, Depends, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
-from app.core.dependencies import require_roles, verify_n8n_request
+from app.core.dependencies import get_current_user, require_roles, verify_n8n_request
 from app.modules.auth.models import User, UserRole
 from app.modules.departments.schemas import (
     CategoryCreateRequest,
@@ -32,6 +32,7 @@ def create_department(
 @router.get("/departments", response_model=list[DepartmentResponse])
 def list_departments(
     active_only: bool = True,
+    _current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list:
     return DepartmentService(db).list_departments(active_only=active_only)
@@ -49,6 +50,7 @@ def create_category(
 @router.get("/categories", response_model=list[CategoryResponse])
 def list_categories(
     department_id: str | None = None,
+    _current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> list:
     return DepartmentService(db).list_categories(department_id=department_id)
@@ -66,10 +68,10 @@ def assign_staff(
 @router.get("/departments/{department_id}/staff", response_model=list[StaffProfileResponse])
 def list_department_staff(
     department_id: str,
-    _user: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
+    actor: User = Depends(require_roles(UserRole.ADMIN, UserRole.STAFF)),
     db: Session = Depends(get_db),
 ) -> list:
-    return DepartmentService(db).list_department_staff(department_id)
+    return DepartmentService(db).list_department_staff(department_id, actor=actor)
 
 
 @router.patch("/staff/me/availability", response_model=StaffProfileResponse)

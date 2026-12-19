@@ -21,6 +21,7 @@ class Settings(BaseSettings):
     n8n_service_token: str = "dev-n8n-service-token"
     n8n_webhook_secret: str = "dev-n8n-webhook-secret"
     n8n_timeout_seconds: float = 10.0
+    n8n_signature_ttl_seconds: int = 300
 
     model_config = SettingsConfigDict(
         env_file=".env",
@@ -28,6 +29,47 @@ class Settings(BaseSettings):
         case_sensitive=False,
         extra="ignore",
     )
+
+    def validate_production_secrets(self) -> None:
+        """Fail fast at startup if insecure default secrets or dev settings are used in production."""
+        if self.app_env.lower().strip() != "production":
+            return
+
+        if self.debug:
+            raise RuntimeError("DEBUG must be False in production")
+
+        db_lower = self.database_url.lower()
+        if (
+            db_lower.startswith("sqlite")
+            or "postgres:postgres@" in db_lower
+            or "your_postgres_password_here" in db_lower
+            or "@localhost" in db_lower
+            or "@127.0.0.1" in db_lower
+        ):
+            raise RuntimeError("Insecure or development-only DATABASE_URL configured for production")
+
+        insecure_jwt = {
+            "dev-insecure-secret-change-me",
+            "change-this-to-a-long-random-secret-in-production",
+            "campusdesk-dev-jwt-secret-change-in-production",
+        }
+        insecure_n8n_tokens = {
+            "dev-n8n-service-token",
+            "change-this-n8n-service-token",
+            "campusdesk-dev-n8n-service-token",
+        }
+        insecure_n8n_secrets = {
+            "dev-n8n-webhook-secret",
+            "change-this-n8n-webhook-secret",
+            "campusdesk-dev-n8n-webhook-secret",
+        }
+
+        if self.jwt_secret_key in insecure_jwt or len(self.jwt_secret_key.strip()) < 32:
+            raise RuntimeError("Insecure or short JWT_SECRET_KEY configured for production")
+        if self.n8n_service_token in insecure_n8n_tokens or len(self.n8n_service_token.strip()) < 16:
+            raise RuntimeError("Insecure N8N_SERVICE_TOKEN configured for production")
+        if self.n8n_webhook_secret in insecure_n8n_secrets or len(self.n8n_webhook_secret.strip()) < 16:
+            raise RuntimeError("Insecure N8N_WEBHOOK_SECRET configured for production")
 
 
 @lru_cache

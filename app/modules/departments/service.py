@@ -3,7 +3,7 @@ from __future__ import annotations
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
-from app.modules.auth.models import UserRole
+from app.modules.auth.models import User, UserRole
 from app.modules.auth.repository import UserRepository
 from app.modules.departments.models import Department, StaffAvailability, StaffProfile, TicketCategory
 from app.modules.departments.repository import CategoryRepository, DepartmentRepository, StaffProfileRepository
@@ -140,8 +140,12 @@ class DepartmentService:
         profile.availability_status = availability
         return self.staff_profiles.save(profile)
 
-    def list_department_staff(self, department_id: str) -> list[StaffProfile]:
+    def list_department_staff(self, department_id: str, actor: User | None = None) -> list[StaffProfile]:
         self.get_department(department_id)
+        if actor is not None and actor.role == UserRole.STAFF:
+            profile = self.get_staff_profile(actor.id)
+            if profile.department_id != department_id:
+                raise ForbiddenError("Staff can only view staff directory for their own department")
         return self.staff_profiles.list_by_department(department_id)
 
     def get_eligible_staff_user_ids(self, department_id: str, is_sensitive: bool) -> list[str]:

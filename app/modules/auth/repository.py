@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from app.modules.auth.models import RefreshToken, User, UserRole
@@ -64,3 +64,50 @@ class RefreshTokenRepository:
         self.db.commit()
         self.db.refresh(token)
         return token
+
+    def rotate_token(self, old_token_id: str, new_token: RefreshToken) -> bool:
+        """Atomically revoke old_token_id and insert new_token in a single transaction.
+
+        Returns False if old_token_id was already revoked concurrently.
+        Rolls back cleanly if inserting new_token fails.
+        """
+        try:
+            stmt = (
+                update(RefreshToken)
+                .where(RefreshToken.id == old_token_id, RefreshToken.revoked_at.is_(None))
+                .values(revoked_at=datetime.now(timezone.utc))
+            )
+            result = self.db.execute(stmt)
+            if (result.rowcount or 0) != 1:
+                self.db.rollback()
+                return False
+
+            self.db.add(new_token)
+            self.db.commit()
+            self.db.refresh(new_token)
+            return True
+        except Exception:
+            self.db.rollback()
+            raise
+
+    def revoke_family(self, family_id: str) -> int:
+        """Revoke all active refresh tokens belonging to a token family."""
+        stmt = (
+            update(RefreshToken)
+            .where(RefreshToken.family_id == family_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(timezone.utc))
+        )
+        result = self.db.execute(stmt)
+        self.db.commit()
+        return int(result.rowcount or 0)
+
+    def revoke_all_for_user(self, user_id: str) -> int:
+        """Revoke all active refresh tokens belonging to a user."""
+        stmt = (
+            update(RefreshToken)
+            .where(RefreshToken.user_id == user_id, RefreshToken.revoked_at.is_(None))
+            .values(revoked_at=datetime.now(timezone.utc))
+        )
+        result = self.db.execute(stmt)
+        self.db.commit()
+        return int(result.rowcount or 0)
