@@ -13,6 +13,7 @@ from app.modules.ai_conversations.schemas import (
     ConversationCreateRequest,
     ConversationResponse,
     MessageQueuedResponse,
+    PublicAIMessageResponse,
     SendMessageRequest,
     TicketDraftResponse,
 )
@@ -39,7 +40,7 @@ def list_conversations(
     return ConversationService(db).list_conversations(current_user.id)
 
 
-@router.get("/conversations/{conversation_id}/messages", response_model=list[AIMessageResponse])
+@router.get("/conversations/{conversation_id}/messages", response_model=list[PublicAIMessageResponse])
 def list_messages(
     conversation_id: str,
     current_user: User = Depends(get_current_user),

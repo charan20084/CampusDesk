@@ -14,6 +14,7 @@ from app.modules.departments.schemas import (
     StaffAssignmentRequest,
     StaffAvailabilityUpdateRequest,
     StaffProfileResponse,
+    TaxonomyResponse,
 )
 from app.modules.departments.service import DepartmentService
 
@@ -81,6 +82,15 @@ def update_my_availability(
     db: Session = Depends(get_db),
 ) -> object:
     return DepartmentService(db).update_my_availability(staff_user.id, payload.availability_status)
+
+
+@router.get(
+    "/internal/departments/taxonomy",
+    response_model=TaxonomyResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def get_taxonomy_for_n8n(db: Session = Depends(get_db)) -> TaxonomyResponse:
+    return DepartmentService(db).get_active_taxonomy()
 
 
 @router.get(

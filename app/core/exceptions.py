@@ -1,6 +1,11 @@
 from __future__ import annotations
 
+import math
+from typing import Any
+
 from fastapi import FastAPI, Request
+from fastapi.encoders import jsonable_encoder
+from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse
 
 
@@ -39,6 +44,16 @@ class ValidationError(AppException):
         super().__init__(message=message, status_code=422, code="VALIDATION_ERROR")
 
 
+def _sanitize_validation_detail(value: Any) -> Any:
+    if isinstance(value, float) and not math.isfinite(value):
+        return str(value)
+    if isinstance(value, dict):
+        return {k: _sanitize_validation_detail(v) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_sanitize_validation_detail(v) for v in value]
+    return value
+
+
 def register_exception_handlers(app: FastAPI) -> None:
     """Register global domain exception handlers on the FastAPI app."""
 
@@ -47,4 +62,14 @@ def register_exception_handlers(app: FastAPI) -> None:
         return JSONResponse(
             status_code=exc.status_code,
             content={"error": {"code": exc.code, "message": exc.message}},
+        )
+
+    @app.exception_handler(RequestValidationError)
+    async def handle_request_validation_error(
+        _request: Request, exc: RequestValidationError
+    ) -> JSONResponse:
+        safe_errors = _sanitize_validation_detail(exc.errors())
+        return JSONResponse(
+            status_code=422,
+            content={"detail": jsonable_encoder(safe_errors)},
         )

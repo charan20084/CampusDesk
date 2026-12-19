@@ -226,6 +226,9 @@ class ConversationService:
             source_references=source_refs,
             analysis_metadata={
                 "intent": callback.intent,
+                "primary_request_type": callback.primary_request_type,
+                "intent_confidence": callback.intent_confidence,
+                "extracted_fields": callback.extracted_fields,
                 "needs_clarification": callback.needs_clarification,
                 "clarification_questions": callback.clarification_questions or [],
                 "requires_human_intervention": (

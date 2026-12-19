@@ -64,3 +64,30 @@ class StaffProfileResponse(BaseModel):
     availability_status: StaffAvailability
     can_handle_sensitive: bool
     updated_at: datetime
+
+
+class TaxonomyRequestTypeItem(BaseModel):
+    code: str
+    description: str
+
+
+class TaxonomyCategoryItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    code: str
+    name: str
+    default_priority: str
+    requires_confidential_handling: bool
+
+
+class TaxonomyDepartmentItem(BaseModel):
+    code: str
+    name: str
+    description: str | None
+    is_confidential_handler: bool
+    categories: list[TaxonomyCategoryItem]
+
+
+class TaxonomyResponse(BaseModel):
+    primary_request_types: list[TaxonomyRequestTypeItem]
+    departments: list[TaxonomyDepartmentItem]

@@ -57,6 +57,19 @@ class CategoryRepository:
             stmt = stmt.where(TicketCategory.is_active == True)  # noqa: E712
         return list(self.db.scalars(stmt.order_by(TicketCategory.name)).all())
 
+    def list_active_with_active_department(self) -> list[TicketCategory]:
+        """Return active categories whose parent department is also active, ordered deterministically."""
+        stmt = (
+            select(TicketCategory)
+            .join(Department, Department.id == TicketCategory.department_id)
+            .where(
+                TicketCategory.is_active == True,  # noqa: E712
+                Department.is_active == True,  # noqa: E712
+            )
+            .order_by(TicketCategory.code.asc())
+        )
+        return list(self.db.scalars(stmt).all())
+
     def create(self, category: TicketCategory) -> TicketCategory:
         self.db.add(category)
         self.db.commit()

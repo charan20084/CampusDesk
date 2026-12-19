@@ -11,7 +11,20 @@ from app.modules.departments.schemas import (
     CategoryCreateRequest,
     DepartmentCreateRequest,
     StaffAssignmentRequest,
+    TaxonomyCategoryItem,
+    TaxonomyDepartmentItem,
+    TaxonomyRequestTypeItem,
+    TaxonomyResponse,
 )
+
+PRIMARY_REQUEST_TYPES: tuple[tuple[str, str], ...] = (
+    ("INFORMATIONAL_QUERY", "General college policy, schedule, or campus information question"),
+    ("SERVICE_REQUEST", "Actionable request for campus, IT, hostel, or academic service"),
+    ("COMPLAINT", "Report of a non-confidential campus issue or service failure"),
+    ("SENSITIVE_GRIEVANCE", "Confidential complaint involving harassment, ragging, or threats"),
+    ("UNCLEAR", "Ambiguous or low-confidence request requiring clarification or fallback"),
+)
+ALLOWED_PRIMARY_REQUEST_TYPE_CODES: frozenset[str] = frozenset(code for code, _ in PRIMARY_REQUEST_TYPES)
 
 
 class DepartmentService:
@@ -155,3 +168,35 @@ class DepartmentService:
         else:
             profiles = self.staff_profiles.list_by_department(department_id, only_available=False)
         return [p.user_id for p in profiles]
+
+    def get_active_taxonomy(self) -> TaxonomyResponse:
+        """Return deterministic active departments, active categories, and allowed primary request types."""
+        active_departments = sorted(
+            self.departments.list_all(active_only=True),
+            key=lambda d: d.code,
+        )
+        active_categories = self.categories.list_active_with_active_department()
+        cats_by_dept: dict[str, list[TaxonomyCategoryItem]] = {}
+        for cat in active_categories:
+            cats_by_dept.setdefault(cat.department_id, []).append(
+                TaxonomyCategoryItem.model_validate(cat)
+            )
+
+        dept_items = [
+            TaxonomyDepartmentItem(
+                code=dept.code,
+                name=dept.name,
+                description=dept.description,
+                is_confidential_handler=dept.is_confidential_handler,
+                categories=cats_by_dept.get(dept.id, []),
+            )
+            for dept in active_departments
+        ]
+        request_type_items = [
+            TaxonomyRequestTypeItem(code=code, description=desc)
+            for code, desc in PRIMARY_REQUEST_TYPES
+        ]
+        return TaxonomyResponse(
+            primary_request_types=request_type_items,
+            departments=dept_items,
+        )
