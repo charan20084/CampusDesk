@@ -1,0 +1,1 @@
+"""CampusDesk AI agent foundations."""
