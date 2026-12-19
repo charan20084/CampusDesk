@@ -133,7 +133,11 @@ class ConversationService:
         drafts = self.repo.list_drafts(conv.id)
         latest_draft = TicketDraftResponse.model_validate(drafts[0]) if drafts else None
 
-        clarification = PendingClarificationContext(is_awaiting_clarification=False)
+        clarification_attempt_count = self.repo.count_clarification_attempts(conv.id)
+        clarification = PendingClarificationContext(
+            is_awaiting_clarification=False,
+            clarification_attempt_count=clarification_attempt_count,
+        )
         if conv.status == ConversationStatus.AWAITING_CLARIFICATION:
             latest_assistant = next(
                 (m for m in reversed(recent_messages) if m.sender_type == MessageSenderType.ASSISTANT),
@@ -142,6 +146,7 @@ class ConversationService:
             meta = (latest_assistant.analysis_metadata or {}) if latest_assistant else {}
             clarification = PendingClarificationContext(
                 is_awaiting_clarification=True,
+                clarification_attempt_count=clarification_attempt_count,
                 clarification_questions=list(meta.get("clarification_questions") or []),
                 missing_information=list(meta.get("missing_information") or []),
             )
@@ -229,6 +234,7 @@ class ConversationService:
                 "primary_request_type": callback.primary_request_type,
                 "intent_confidence": callback.intent_confidence,
                 "extracted_fields": callback.extracted_fields,
+                "multiple_requests_detected": callback.multiple_requests_detected,
                 "needs_clarification": callback.needs_clarification,
                 "clarification_questions": callback.clarification_questions or [],
                 "requires_human_intervention": (

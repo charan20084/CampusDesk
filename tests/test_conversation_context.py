@@ -441,3 +441,151 @@ def test_clarification_validation_rejects_invalid_payloads(client: TestClient) -
             headers=_n8n_headers(bad),
         )
         assert resp.status_code == 422, f"Expected 422 for {bad}, got {resp.status_code}"
+
+
+def test_clarification_attempt_count_semantics_and_window_independence(
+    client: TestClient,
+) -> None:
+    settings = get_settings()
+    svc_hdr = {"X-Service-Token": settings.n8n_service_token}
+    hdr, conv_id = _create_student_and_conv(client)
+
+    # 1. Zero attempts initially
+    ctx0 = client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr)
+    assert ctx0.status_code == 200
+    assert ctx0.json()["pending_clarification"]["clarification_attempt_count"] == 0
+
+    # 2. User message + non-clarification assistant response -> still 0
+    m1 = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "Hello, what are library hours?"},
+        headers=hdr,
+    ).json()["message_id"]
+    ctx_after_user = client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr)
+    assert ctx_after_user.json()["pending_clarification"]["clarification_attempt_count"] == 0
+
+    cb_normal = {
+        "message_id": m1,
+        "workflow_execution_id": "exec-cnt-normal",
+        "processing_status": "COMPLETED",
+        "assistant_reply": "The library is open from 8 AM to 8 PM.",
+        "needs_clarification": False,
+    }
+    assert (
+        client.post(
+            f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+            content=json.dumps(cb_normal),
+            headers=_n8n_headers(cb_normal),
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr).json()[
+            "pending_clarification"
+        ]["clarification_attempt_count"]
+        == 0
+    )
+
+    # 3. Failed callback -> still 0
+    m_fail = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "My lab access is broken"},
+        headers=hdr,
+    ).json()["message_id"]
+    cb_fail = {
+        "message_id": m_fail,
+        "workflow_execution_id": "exec-cnt-fail",
+        "processing_status": "FAILED",
+        "error_message": "Temporary timeout",
+    }
+    assert (
+        client.post(
+            f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+            content=json.dumps(cb_fail),
+            headers=_n8n_headers(cb_fail),
+        ).status_code
+        == 200
+    )
+    assert (
+        client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr).json()[
+            "pending_clarification"
+        ]["clarification_attempt_count"]
+        == 0
+    )
+
+    # 4. First clarification attempt -> 1 (and duplicate callback does not increment)
+    m2 = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "Need lab access"},
+        headers=hdr,
+    ).json()["message_id"]
+    cb_c1 = {
+        "message_id": m2,
+        "workflow_execution_id": "exec-cnt-c1",
+        "processing_status": "COMPLETED",
+        "assistant_reply": "Which lab do you need access to?",
+        "needs_clarification": True,
+        "clarification_questions": ["Which lab do you need access to?"],
+        "missing_information": ["lab_name"],
+    }
+    for _ in range(2):  # second call is duplicate idempotent replay
+        assert (
+            client.post(
+                f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+                content=json.dumps(cb_c1),
+                headers=_n8n_headers(cb_c1),
+            ).status_code
+            == 200
+        )
+    assert (
+        client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr).json()[
+            "pending_clarification"
+        ]["clarification_attempt_count"]
+        == 1
+    )
+
+    # 5. User follow-up (status -> ACTIVE) does not change count; second clarification -> 2
+    m3 = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "Computer lab"},
+        headers=hdr,
+    ).json()["message_id"]
+    ctx_active = client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr).json()
+    assert ctx_active["status"] == "ACTIVE"
+    assert ctx_active["pending_clarification"]["is_awaiting_clarification"] is False
+    assert ctx_active["pending_clarification"]["clarification_attempt_count"] == 1
+
+    cb_c2 = {
+        "message_id": m3,
+        "workflow_execution_id": "exec-cnt-c2",
+        "processing_status": "COMPLETED",
+        "assistant_reply": "Which building is that computer lab in?",
+        "needs_clarification": True,
+        "clarification_questions": ["Which building is that computer lab in?"],
+        "missing_information": ["building"],
+    }
+    assert (
+        client.post(
+            f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+            content=json.dumps(cb_c2),
+            headers=_n8n_headers(cb_c2),
+        ).status_code
+        == 200
+    )
+
+    # 6. Window truncation (limit=1) still reports full conversation count == 2
+    ctx_trunc = client.get(
+        f"/api/v1/internal/conversations/{conv_id}/context?limit=1",
+        headers=svc_hdr,
+    ).json()
+    assert len(ctx_trunc["messages"]) == 1
+    assert ctx_trunc["pending_clarification"]["clarification_attempt_count"] == 2
+
+    # 7. Public APIs must not expose internal context or clarification_attempt_count
+    pub_convs = client.get("/api/v1/conversations", headers=hdr).json()
+    assert "pending_clarification" not in pub_convs[0]
+    assert "clarification_attempt_count" not in pub_convs[0]
+    pub_msgs = client.get(f"/api/v1/conversations/{conv_id}/messages", headers=hdr).json()
+    for msg in pub_msgs:
+        assert "clarification_attempt_count" not in msg
+        assert "analysis_metadata" not in msg

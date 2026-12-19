@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from sqlalchemy import select, update
+from sqlalchemy import func, select, update
 from sqlalchemy.orm import Session
 
 from app.core.exceptions import ValidationError
@@ -78,6 +78,17 @@ class ConversationRepository:
             .limit(1)
         )
         return self.db.scalar(stmt)
+
+    def count_clarification_attempts(self, conversation_id: str) -> int:
+        """Count completed assistant clarification responses across the full conversation."""
+        stmt = select(func.count(AIMessage.id)).where(
+            AIMessage.conversation_id == conversation_id,
+            AIMessage.sender_type == MessageSenderType.ASSISTANT,
+            AIMessage.processing_status == ProcessingStatus.COMPLETED,
+            AIMessage.analysis_metadata.is_not(None),
+            AIMessage.analysis_metadata["needs_clarification"].as_boolean().is_(True),
+        )
+        return int(self.db.scalar(stmt) or 0)
 
     def save_message(self, msg: AIMessage) -> AIMessage:
         self.db.add(msg)

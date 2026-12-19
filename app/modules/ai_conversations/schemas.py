@@ -143,6 +143,7 @@ class AICallbackRequest(BaseModel):
     primary_request_type: str | None = None
     intent_confidence: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
     extracted_fields: dict[str, str | int | float | bool | list[str] | None] | None = None
+    multiple_requests_detected: bool = False
     needs_clarification: bool = False
     clarification_questions: list[str] | None = Field(default=None, max_length=5)
     requires_human_intervention: bool = False
@@ -300,6 +301,7 @@ class ContextMessageItem(BaseModel):
 
 class PendingClarificationContext(BaseModel):
     is_awaiting_clarification: bool
+    clarification_attempt_count: int = 0
     clarification_questions: list[str] = Field(default_factory=list)
     missing_information: list[str] = Field(default_factory=list)
 

@@ -328,4 +328,81 @@ def test_extracted_fields_security_and_bounds(client: TestClient) -> None:
     )
     assert valid_res.status_code == 200
     assert valid_res.json()["analysis_metadata"]["extracted_fields"]["contact_number"] == "9876543210"
+    assert valid_res.json()["analysis_metadata"]["multiple_requests_detected"] is False
     assert "workflow_execution_id" in valid_res.json()
+
+
+def test_multiple_requests_detected_persistence_and_validation(client: TestClient) -> None:
+    settings = get_settings()
+    client.post(
+        "/api/v1/auth/register",
+        json={
+            "email": "multi_req@campus.edu",
+            "full_name": "Multi Request Student",
+            "password": "Password123!",
+            "role": "STUDENT",
+        },
+    )
+    stu_hdr = auth_header(client, "multi_req@campus.edu", "Password123!")
+
+    conv_id = client.post(
+        "/api/v1/conversations",
+        json={"title": "Multi-request test"},
+        headers=stu_hdr,
+    ).json()["id"]
+    msg_id = client.post(
+        f"/api/v1/conversations/{conv_id}/messages",
+        json={"content": "My hostel Wi-Fi is down and I also need a bonafide certificate."},
+        headers=stu_hdr,
+    ).json()["message_id"]
+
+    bad_payload = {
+        "message_id": msg_id,
+        "workflow_execution_id": "e-multi-bad",
+        "processing_status": "COMPLETED",
+        "assistant_reply": "Clarifying.",
+        "multiple_requests_detected": "not-a-bool",
+    }
+    bad_res = client.post(
+        f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+        content=json.dumps(bad_payload),
+        headers=_n8n_headers(bad_payload),
+    )
+    assert bad_res.status_code == 422
+
+    good_payload = {
+        "message_id": msg_id,
+        "workflow_execution_id": "e-multi-good",
+        "processing_status": "COMPLETED",
+        "assistant_reply": "I noticed two separate requests. Please confirm which one you want to handle first.",
+        "primary_request_type": "UNCLEAR",
+        "intent": "MULTIPLE_REQUESTS",
+        "intent_confidence": 0.61,
+        "multiple_requests_detected": True,
+        "needs_clarification": True,
+        "clarification_questions": [
+            "Would you like to address the hostel Wi-Fi issue or the bonafide certificate request first?"
+        ],
+        "missing_information": ["primary_request_selection"],
+    }
+    good_res = client.post(
+        f"/api/v1/internal/conversations/{conv_id}/ai-callback",
+        content=json.dumps(good_payload),
+        headers=_n8n_headers(good_payload),
+    )
+    assert good_res.status_code == 200
+    assert good_res.json()["analysis_metadata"]["multiple_requests_detected"] is True
+
+    ctx = client.get(
+        f"/api/v1/internal/conversations/{conv_id}/context",
+        headers={"X-Service-Token": settings.n8n_service_token},
+    )
+    assert ctx.status_code == 200
+    assert ctx.json()["messages"][1]["analysis_metadata"]["multiple_requests_detected"] is True
+
+    pub = client.get(
+        f"/api/v1/conversations/{conv_id}/messages",
+        headers=stu_hdr,
+    )
+    assert pub.status_code == 200
+    assert "analysis_metadata" not in pub.json()[1]
