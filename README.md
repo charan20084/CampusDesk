@@ -1,49 +1,66 @@
-# CampusDesk Backend
+# CampusDesk
 
-## 1. Project Overview
-**CampusDesk** is an AI-powered centralized college helpdesk platform for students, faculty, department staff, and administrators (built for the Yugmora 2026 hackathon). Users can ask policy/procedure questions via AI, escalate unresolved issues into tracked support tickets upon explicit confirmation, and communicate with assigned department staff.
+**CampusDesk** is an AI-powered centralized college helpdesk platform for students, faculty, department staff, and administrators (developed for the **Yugmora 2026** hackathon). Users can ask policy and campus-service questions via AI, clarify ambiguous requests, and escalate unresolved issues into tracked support tickets upon explicit user confirmation.
 
-FastAPI serves as the temporary backend, structured as a clean modular monolith to simplify future migration to **Serverpod**.
+The current backend is a **FastAPI modular monolith** backed by **PostgreSQL 17 + `pgvector`**, designed with clean module boundaries for a planned future migration to a **Serverpod** backend and **Flutter** frontend.
 
-## 2. Technology Stack
-- **Language**: Python 3.13
+---
+
+## 1. Architecture & Implementation Status
+
+### Implemented in This Repository
+- **FastAPI Modular Monolith** (`app/modules/`):
+  - `auth`: User registration/login, scrypt password hashing, HS256 JWT access tokens, atomic refresh-token rotation with `family_id` reuse detection, RBAC (`STUDENT`, `FACULTY`, `STAFF`, `ADMIN`), and in-memory rate limiting.
+  - `departments`: Departments, active ticket categories, staff profiles, availability, confidential-handler flags, and `GET /api/v1/internal/departments/taxonomy`.
+  - `ai_conversations`: Multi-turn AI conversations, public message isolation (`PublicAIMessageResponse`), internal context (`clarification_attempt_count`), clarification state (`ACTIVE` ↔ `AWAITING_CLARIFICATION`), `TicketDraft` creation, and explicit user-confirmed ticket escalation.
+  - `knowledge`: Approved document versioning, `gemini-embedding-001` (`768`-dim) embeddings with `google-genai` token-budget checks, `pgvector` HNSW cosine similarity search (`POST /api/v1/internal/knowledge/search`).
+  - `tickets`, `notifications`, `reporting`: Ticket lifecycle, atomic staff claiming, confidential grievance isolation, audit logs, and reporting.
+- **Transactional Outbox & Lease-Fenced Execution** (`app/core/outbox/`, `app/modules/ai_conversations/`):
+  - Atomic `AIMessage` + `OutboxEvent` persistence (`202 Accepted`), `SKIP LOCKED` dispatch with exponential backoff, HMAC-SHA256 signed webhooks (`X-CampusDesk-Timestamp`, `X-CampusDesk-Signature`), `/claim`, `/renew`, fenced `/ai-callback`, and bounded stale-`PROCESSING` recovery.
+- **Agent 1 Foundation** (`app/agents/agent1/`):
+  - Versioned system prompt (`agent1-prompt-v1.0`), untrusted-input framing, dynamic taxonomy validator, `AICallbackRequest`-compatible normalization, `GeminiAgent1Provider`, and repeatable 12-scenario synthetic evaluation runner.
+  - **Evaluation Status**: Agent 1 is **not yet production-ready**. On the initial 12-scenario synthetic benchmark, `gemini-3.5-flash-lite` achieved `12/12` structured/taxonomy validity (`1.00` sensitive recall, `1.00` multi-request F1, `0.92` category/clarification accuracy, `1.02s` avg latency), but `0.42` `primary_request_type` accuracy and requires further prompt calibration.
+
+### Planned (Not Yet Implemented)
+- Full **n8n** Agent 1 & Agent 2 production workflows (external orchestration).
+- **Agent 2** (RAG synthesis and `requires_human_intervention` evaluation).
+- **Flutter** frontend application.
+- Future migration from FastAPI to **Serverpod**.
+
+---
+
+## 2. Documentation & Contracts
+- [docs/ERD.md](docs/ERD.md) — Core Entity-Relationship Design
+- [docs/AGENT1_CONTRACT.md](docs/AGENT1_CONTRACT.md) — Agent 1 Input/Output Contract, Policy & Examples
+- [docs/AI_MESSAGE_RELIABILITY_CONTRACT.md](docs/AI_MESSAGE_RELIABILITY_CONTRACT.md) — Outbox, `/claim`, `/renew`, Recovery & Callback Fencing Protocol
+
+---
+
+## 3. Technology Stack
+- **Language**: Python 3.11+ (verified on Python 3.13.5)
 - **Web Framework**: FastAPI
-- **ORM**: SQLAlchemy 2.x
-- **Database**: PostgreSQL 17 with `pgvector`
+- **ORM & Migrations**: SQLAlchemy 2.x & Alembic
+- **Database & Vector Store**: PostgreSQL 17 with `pgvector`
 - **Validation & Settings**: Pydantic v2 & `pydantic-settings`
-- **Migrations**: Alembic
-- **Containerization**: Docker & Docker Compose
-- **Workflow Orchestration (external)**: n8n
+- **AI SDK**: `google-genai` (Gemini embeddings + Agent 1 generative evaluation)
+- **Workflow Orchestration (external)**: n8n (Docker)
 
-## 3. Project Structure
+---
+
+## 4. Project Structure
 ```text
 CampusHelpDesk/
 ├── app/
-│   ├── main.py                 # FastAPI entrypoint & /health
-│   ├── api/
-│   │   └── router.py           # /api/v1 router & /api/v1/health/database
-│   ├── core/
-│   │   ├── config.py           # Environment-based settings
-│   │   ├── database.py         # SQLAlchemy engine, SessionLocal, Base, get_db
-│   │   ├── dependencies.py     # Auth & n8n verification dependencies
-│   │   ├── exceptions.py       # Domain exceptions & handlers
-│   │   ├── n8n_client.py       # Outbound n8n webhook dispatcher
-│   │   ├── security.py         # scrypt hashing, JWT HS256, HMAC signing
-│   │   └── types.py            # Portable EmbeddingVector (pgvector / JSON)
-│   ├── models/
-│   │   └── base.py             # Shared declarative Base export
-│   └── modules/
-│       ├── auth/
-│       ├── ai_conversations/
-│       ├── knowledge/
-│       ├── tickets/
-│       ├── departments/
-│       ├── notifications/
-│       └── reporting/
-├── alembic/                    # Database migrations
-├── docker/postgres/init/       # pgvector init SQL
-├── docs/ERD.md                 # Initial Entity Relationship Design
-├── tests/                      # Automated pytest suite
+│   ├── main.py                    # FastAPI entrypoint, lifespan outbox/recovery loop, /health
+│   ├── api/router.py              # /api/v1 router & /api/v1/health/database
+│   ├── agents/agent1/             # Agent 1 prompt, schemas, taxonomy validator, Gemini provider, evaluator
+│   ├── core/                      # Config, DB, security, exceptions, outbox, n8n client, embeddings
+│   ├── models/base.py             # Shared declarative Base
+│   └── modules/                   # auth, ai_conversations, knowledge, tickets, departments, notifications, reporting
+├── alembic/                       # Database migrations (head: 20261220_0005)
+├── docker/postgres/init/          # pgvector init SQL
+├── docs/                          # ERD, Agent 1 contract, and reliability contract
+├── tests/                         # Automated pytest suite & synthetic evaluation fixtures
 ├── docker-compose.yml
 ├── alembic.ini
 ├── requirements.txt
@@ -51,60 +68,49 @@ CampusHelpDesk/
 └── .gitignore
 ```
 
-## 4. Prerequisites
-- Python 3.11+ (verified on Python 3.13.5)
-- Docker Desktop (running)
+---
 
-## 5. Environment Configuration
-Copy `.env.example` to `.env` and fill in your local credentials:
+## 5. Setup & Local Development
+
+### Prerequisites
+- Python 3.11+
+- Docker Desktop (for local PostgreSQL 17 + `pgvector`)
+
+### Environment Configuration
+Copy `.env.example` to `.env` and set your local values:
 ```powershell
 Copy-Item .env.example .env
 ```
-- When running FastAPI directly on the host, set `DATABASE_URL` to use `localhost:5432`.
-- When running FastAPI inside Docker on the same Compose network, set the host to the Compose service name `postgres` (`postgres:5432`).
-- Never commit `.env` (already excluded in `.gitignore`).
+- When running FastAPI on the host, use `localhost:5432` in `DATABASE_URL`.
+- When running inside Docker Compose, use `postgres:5432`.
+- Never commit `.env` (excluded via `.gitignore`). Production startup (`APP_ENV=production`) rejects known default secrets and `DEBUG=true`.
 
-## 6. Docker PostgreSQL Startup
-Start the PostgreSQL 17 + `pgvector` service:
+### Start PostgreSQL + `pgvector`
 ```powershell
 docker compose up -d postgres
-```
-Check container status and health:
-```powershell
 docker compose ps
 ```
-> Note: If an existing `pgvector/pgvector:pg17` container is already bound to port `5432`, do not start a second instance on the same port.
-
-## 7. Enable & Verify `pgvector`
-The initialization script [01_enable_pgvector.sql](docker/postgres/init/01_enable_pgvector.sql) and initial Alembic migration both run:
-```sql
-CREATE EXTENSION IF NOT EXISTS vector;
-```
-To verify `pgvector` manually inside the running container:
+Verify `pgvector` inside the container:
 ```powershell
 docker exec -it <container_name> psql -U postgres -d campusdesk -c "SELECT extname, extversion FROM pg_extension WHERE extname = 'vector';"
 ```
 
-## 8. Run FastAPI
-Start the development server:
+### Install Dependencies & Run Migrations
+```powershell
+pip install -r requirements.txt
+alembic upgrade head
+```
+
+### Run FastAPI
 ```powershell
 uvicorn app.main:app --reload --host 0.0.0.0 --port 8000
 ```
-Health endpoints:
-- `GET http://localhost:8000/health`
-- `GET http://localhost:8000/api/v1/health/database`
+- Health: `GET http://localhost:8000/health`
+- Database health: `GET http://localhost:8000/api/v1/health/database`
+- Swagger UI: `GET http://localhost:8000/docs`
 
-## 9. Run Tests
+### Run Automated Tests
+All standard tests run offline using SQLite + mocked Gemini/n8n clients, with live PostgreSQL integration/concurrency tests executing against `DATABASE_URL`:
 ```powershell
 python -m pytest -v
-```
-
-## 10. Run Alembic Migrations
-Once `alembic` is installed (`pip install -r requirements.txt`) and PostgreSQL is reachable via `DATABASE_URL`:
-```powershell
-alembic upgrade head
-```
-To generate a new migration after model changes:
-```powershell
-alembic revision --autogenerate -m "describe_change"
 ```
