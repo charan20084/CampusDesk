@@ -8,6 +8,7 @@ from app.core.config import get_settings
 from app.core.database import Base
 
 # Import all models so Alembic autogenerate detects every table
+from app.core.outbox import models as _outbox_models  # noqa: F401
 from app.modules.ai_conversations import models as _ai_models  # noqa: F401
 from app.modules.auth import models as _auth_models  # noqa: F401
 from app.modules.departments import models as _dept_models  # noqa: F401

@@ -32,7 +32,7 @@ class DocumentResponse(BaseModel):
 
 class ChunkIngestItem(BaseModel):
     chunk_index: int = Field(..., ge=0)
-    content: str = Field(..., min_length=1)
+    content: str = Field(..., min_length=1, max_length=32000)
     metadata: dict | None = None
     embedding: list[float] | None = None
 
@@ -41,3 +41,28 @@ class IngestionStatusCallback(BaseModel):
     ingestion_status: IngestionStatus
     error_message: str | None = None
     chunks: list[ChunkIngestItem] | None = None
+
+
+class KnowledgeSearchRequest(BaseModel):
+    query: str = Field(..., min_length=2, max_length=2000)
+    top_k: int = Field(default=5, ge=1, le=20)
+    min_similarity: float | None = Field(default=None, ge=0.0, le=1.0)
+
+
+class KnowledgeSearchHit(BaseModel):
+    chunk_id: str
+    document_id: str
+    document_title: str
+    document_type: str
+    source_uri: str
+    version: int
+    chunk_index: int
+    content: str
+    metadata: dict | None = None
+    similarity_score: float
+
+
+class KnowledgeSearchResponse(BaseModel):
+    query: str
+    total_hits: int
+    hits: list[KnowledgeSearchHit]

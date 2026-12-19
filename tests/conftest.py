@@ -7,7 +7,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session, sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.core.config import get_settings
 from app.core.database import Base, get_db
+from app.core.rate_limit import rate_limiter
 from app.main import create_app
 from app.modules.auth.models import User, UserRole
 from app.core.security import hash_password
@@ -28,6 +30,19 @@ def db_session() -> Generator[Session, None, None]:
     finally:
         db.close()
         Base.metadata.drop_all(bind=engine)
+
+
+@pytest.fixture(autouse=True)
+def _disable_background_outbox_in_tests() -> Generator[None, None, None]:
+    rate_limiter.reset()
+    settings = get_settings()
+    prev = settings.outbox_dispatcher_enabled
+    settings.outbox_dispatcher_enabled = False
+    try:
+        yield
+    finally:
+        settings.outbox_dispatcher_enabled = prev
+        rate_limiter.reset()
 
 
 @pytest.fixture()

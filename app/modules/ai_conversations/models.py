@@ -12,6 +12,7 @@ from app.core.database import Base
 
 class ConversationStatus(str, enum.Enum):
     ACTIVE = "ACTIVE"
+    AWAITING_CLARIFICATION = "AWAITING_CLARIFICATION"
     ESCALATED_TO_TICKET = "ESCALATED_TO_TICKET"
     ARCHIVED = "ARCHIVED"
 

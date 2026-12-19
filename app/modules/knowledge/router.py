@@ -5,12 +5,23 @@ from sqlalchemy.orm import Session
 
 from app.core.database import get_db
 from app.core.dependencies import require_roles, verify_n8n_request
+from app.core.embeddings import EmbeddingProvider, GeminiEmbeddingProvider
 from app.modules.auth.models import User, UserRole
 from app.modules.knowledge.models import DocumentApprovalStatus, IngestionStatus
-from app.modules.knowledge.schemas import DocumentCreateRequest, DocumentResponse, IngestionStatusCallback
+from app.modules.knowledge.schemas import (
+    DocumentCreateRequest,
+    DocumentResponse,
+    IngestionStatusCallback,
+    KnowledgeSearchRequest,
+    KnowledgeSearchResponse,
+)
 from app.modules.knowledge.service import KnowledgeService
 
 router = APIRouter(tags=["Knowledge & RAG"])
+
+
+def get_embedding_provider() -> EmbeddingProvider:
+    return GeminiEmbeddingProvider()
 
 
 @router.post("/knowledge/documents", response_model=DocumentResponse, status_code=status.HTTP_201_CREATED)
@@ -71,5 +82,25 @@ def update_ingestion_status(
     document_id: str,
     payload: IngestionStatusCallback,
     db: Session = Depends(get_db),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
 ) -> object:
-    return KnowledgeService(db).update_ingestion_status(document_id, payload)
+    return KnowledgeService(db, embedding_provider=embedding_provider).update_ingestion_status(
+        document_id, payload
+    )
+
+
+@router.post(
+    "/internal/knowledge/search",
+    response_model=KnowledgeSearchResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def search_knowledge(
+    payload: KnowledgeSearchRequest,
+    db: Session = Depends(get_db),
+    embedding_provider: EmbeddingProvider = Depends(get_embedding_provider),
+) -> KnowledgeSearchResponse:
+    return KnowledgeService(db, embedding_provider=embedding_provider).search_knowledge(
+        query=payload.query,
+        top_k=payload.top_k,
+        min_similarity=payload.min_similarity,
+    )

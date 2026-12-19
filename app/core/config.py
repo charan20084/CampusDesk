@@ -1,4 +1,5 @@
 from functools import lru_cache
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -22,6 +23,34 @@ class Settings(BaseSettings):
     n8n_webhook_secret: str = "dev-n8n-webhook-secret"
     n8n_timeout_seconds: float = 10.0
     n8n_signature_ttl_seconds: int = 300
+
+    outbox_dispatcher_enabled: bool = True
+    outbox_poll_interval_seconds: float = 2.0
+    outbox_batch_size: int = 10
+    outbox_max_attempts: int = 5
+    outbox_base_backoff_seconds: float = 5.0
+    outbox_max_backoff_seconds: float = 300.0
+    outbox_lock_timeout_seconds: int = 60
+
+    gemini_api_key: str | None = None
+    gemini_embedding_model: str = "gemini-embedding-001"
+    gemini_embedding_dimensions: int = 768
+    gemini_max_input_tokens: int = 2048
+    gemini_token_safety_margin: int = 32
+    gemini_timeout_seconds: float = 15.0
+
+    @field_validator("gemini_max_input_tokens")
+    @classmethod
+    def validate_gemini_max_input_tokens(cls, v: int) -> int:
+        if v < 1 or v > 2048:
+            raise ValueError("gemini_max_input_tokens must be between 1 and 2048")
+        return v
+
+    @model_validator(mode="after")
+    def validate_gemini_token_margin(self) -> "Settings":
+        if self.gemini_token_safety_margin < 0 or self.gemini_token_safety_margin >= self.gemini_max_input_tokens:
+            raise ValueError("gemini_token_safety_margin must be >= 0 and < gemini_max_input_tokens")
+        return self
 
     model_config = SettingsConfigDict(
         env_file=".env",

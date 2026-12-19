@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, status
+from fastapi import APIRouter, Depends, Query, status
 from sqlalchemy.orm import Session
 
 from app.core.database import get_db
@@ -9,6 +9,7 @@ from app.modules.ai_conversations.schemas import (
     AICallbackRequest,
     AIMessageResponse,
     ConfirmTicketDraftRequest,
+    ConversationContextResponse,
     ConversationCreateRequest,
     ConversationResponse,
     MessageQueuedResponse,
@@ -97,6 +98,19 @@ def dismiss_ticket_draft(
     db: Session = Depends(get_db),
 ) -> object:
     return ConversationService(db).dismiss_draft(conversation_id, draft_id, current_user.id)
+
+
+@router.get(
+    "/internal/conversations/{conversation_id}/context",
+    response_model=ConversationContextResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def get_conversation_context(
+    conversation_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    db: Session = Depends(get_db),
+) -> ConversationContextResponse:
+    return ConversationService(db).get_conversation_context(conversation_id, limit=limit)
 
 
 @router.post(

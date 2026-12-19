@@ -3,7 +3,13 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from sqlalchemy.orm import Session
 
-from app.core.exceptions import NotFoundError, ValidationError
+from app.core.embeddings import (
+    EmbeddingError,
+    EmbeddingProvider,
+    EmbeddingTokenLimitError,
+    GeminiEmbeddingProvider,
+)
+from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.n8n_client import N8nWebhookDispatcher, WorkflowDispatcher
 from app.modules.knowledge.models import (
     DocumentApprovalStatus,
@@ -12,16 +18,42 @@ from app.modules.knowledge.models import (
     KnowledgeDocument,
 )
 from app.modules.knowledge.repository import KnowledgeRepository
-from app.modules.knowledge.schemas import DocumentCreateRequest, IngestionStatusCallback
+from app.modules.knowledge.schemas import (
+    DocumentCreateRequest,
+    IngestionStatusCallback,
+    KnowledgeSearchHit,
+    KnowledgeSearchResponse,
+)
+
+
+_INTERNAL_METADATA_KEYS = {"embedding_model", "embedding_dimensions"}
+
+
+def _sanitize_public_chunk_metadata(raw_metadata: dict | None) -> dict | None:
+    if not raw_metadata:
+        return None
+    filtered = {k: v for k, v in raw_metadata.items() if k not in _INTERNAL_METADATA_KEYS}
+    return filtered or None
 
 
 class KnowledgeService:
-    """Official college document registry, approval workflow, and RAG ingestion coordination."""
+    """Official college document registry, approval workflow, and RAG search."""
 
-    def __init__(self, db: Session, dispatcher: WorkflowDispatcher | None = None) -> None:
+    def __init__(
+        self,
+        db: Session,
+        dispatcher: WorkflowDispatcher | None = None,
+        embedding_provider: EmbeddingProvider | None = None,
+    ) -> None:
         self.db = db
         self.repo = KnowledgeRepository(db)
         self.dispatcher = dispatcher or N8nWebhookDispatcher()
+        self._embedding_provider = embedding_provider
+
+    def _get_embedding_provider(self) -> EmbeddingProvider:
+        if self._embedding_provider is None:
+            self._embedding_provider = GeminiEmbeddingProvider()
+        return self._embedding_provider
 
     def register_document(self, data: DocumentCreateRequest, uploader_id: str) -> KnowledgeDocument:
         doc = KnowledgeDocument(
@@ -69,22 +101,137 @@ class KnowledgeService:
         if doc.approval_status != DocumentApprovalStatus.APPROVED:
             raise ValidationError("Only approved documents may be indexed into RAG")
 
+        doc_id = doc.id
+        doc_title = doc.title
+        expected_updated_at = doc.updated_at
+        chunk_models: list[DocumentChunk] | None = None
+
         if callback.chunks is not None:
+            existing_by_index = {c.chunk_index: c for c in self.repo.list_chunks(doc_id)}
+            # Release read transaction before making external Gemini HTTP calls
+            self.db.rollback()
+
+            resolved_embeddings: list[list[float] | None] = [item.embedding for item in callback.chunks]
+            resolved_metadata: list[dict | None] = [
+                dict(item.metadata) if item.metadata is not None else None for item in callback.chunks
+            ]
+            indices_to_embed: list[int] = []
+            texts_to_embed: list[str] = []
+
+            needs_provider = any(e is None for e in resolved_embeddings)
+            provider = self._get_embedding_provider() if needs_provider else None
+
+            for idx, item in enumerate(callback.chunks):
+                if resolved_embeddings[idx] is not None:
+                    continue
+                assert provider is not None
+                prev = existing_by_index.get(item.chunk_index)
+                prev_meta = prev.metadata_json or {} if prev is not None else {}
+                if (
+                    prev is not None
+                    and prev.content == item.content
+                    and prev.embedding is not None
+                    and len(prev.embedding) == provider.dimensions
+                    and prev_meta.get("embedding_model") == provider.model_name
+                    and prev_meta.get("embedding_dimensions") == provider.dimensions
+                ):
+                    resolved_embeddings[idx] = list(prev.embedding)
+                    meta = dict(resolved_metadata[idx] or {})
+                    meta["embedding_model"] = provider.model_name
+                    meta["embedding_dimensions"] = provider.dimensions
+                    resolved_metadata[idx] = meta
+                else:
+                    indices_to_embed.append(idx)
+                    texts_to_embed.append(item.content)
+
+            if texts_to_embed:
+                assert provider is not None
+                try:
+                    generated = provider.embed_documents(
+                        texts_to_embed,
+                        title=doc_title,
+                    )
+                except EmbeddingTokenLimitError as exc:
+                    doc = self.get_document(doc_id)
+                    doc.ingestion_status = IngestionStatus.FAILED
+                    doc.ingestion_error = str(exc)[:500]
+                    self.repo.save(doc)
+                    raise ValidationError(str(exc)) from exc
+                except EmbeddingError as exc:
+                    doc = self.get_document(doc_id)
+                    doc.ingestion_status = IngestionStatus.FAILED
+                    doc.ingestion_error = str(exc)[:500]
+                    self.repo.save(doc)
+                    raise AppException(str(exc), status_code=502, code="EMBEDDING_ERROR") from exc
+
+                for pos, emb in zip(indices_to_embed, generated):
+                    resolved_embeddings[pos] = emb
+                    meta = dict(resolved_metadata[pos] or {})
+                    meta["embedding_model"] = provider.model_name
+                    meta["embedding_dimensions"] = provider.dimensions
+                    resolved_metadata[pos] = meta
+
             chunk_models = [
                 DocumentChunk(
-                    document_id=doc.id,
+                    document_id=doc_id,
                     chunk_index=item.chunk_index,
                     content=item.content,
-                    metadata_json=item.metadata,
-                    embedding=item.embedding,
+                    metadata_json=resolved_metadata[idx],
+                    embedding=resolved_embeddings[idx],
                 )
-                for item in callback.chunks
+                for idx, item in enumerate(callback.chunks)
             ]
-            self.repo.replace_chunks(doc.id, chunk_models)
 
-        doc.ingestion_status = callback.ingestion_status
-        doc.ingestion_error = callback.error_message
-        return self.repo.save(doc)
+        return self.repo.finalize_ingestion(
+            document_id=doc_id,
+            expected_updated_at=expected_updated_at,
+            chunks=chunk_models,
+            ingestion_status=callback.ingestion_status,
+            error_message=callback.error_message,
+        )
+
+    def search_knowledge(
+        self,
+        query: str,
+        top_k: int = 5,
+        min_similarity: float | None = None,
+    ) -> KnowledgeSearchResponse:
+        normalized_query = query.strip()
+        if len(normalized_query) < 2:
+            raise ValidationError("Search query must contain at least 2 non-whitespace characters")
+
+        try:
+            query_embedding = self._get_embedding_provider().embed_query(normalized_query)
+        except EmbeddingTokenLimitError as exc:
+            raise ValidationError(str(exc)) from exc
+        except EmbeddingError as exc:
+            raise AppException(str(exc), status_code=502, code="EMBEDDING_ERROR") from exc
+
+        rows = self.repo.search_similar_chunks(
+            query_embedding=query_embedding,
+            top_k=top_k,
+            min_similarity=min_similarity,
+        )
+        hits = [
+            KnowledgeSearchHit(
+                chunk_id=chunk.id,
+                document_id=doc.id,
+                document_title=doc.title,
+                document_type=doc.document_type,
+                source_uri=doc.source_uri,
+                version=doc.version,
+                chunk_index=chunk.chunk_index,
+                content=chunk.content,
+                metadata=_sanitize_public_chunk_metadata(chunk.metadata_json),
+                similarity_score=round(score, 6),
+            )
+            for chunk, doc, score in rows
+        ]
+        return KnowledgeSearchResponse(
+            query=normalized_query,
+            total_hits=len(hits),
+            hits=hits,
+        )
 
     def get_document(self, document_id: str) -> KnowledgeDocument:
         doc = self.repo.get_by_id(document_id)
