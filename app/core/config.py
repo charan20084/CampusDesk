@@ -32,12 +32,38 @@ class Settings(BaseSettings):
     outbox_max_backoff_seconds: float = 300.0
     outbox_lock_timeout_seconds: int = 60
 
+    ai_message_ack_lease_seconds: int = 30
+    ai_message_lease_seconds: int = 180
+    ai_message_max_lease_renewals: int = 3
+    ai_message_max_recovery_attempts: int = 3
+
     gemini_api_key: str | None = None
     gemini_embedding_model: str = "gemini-embedding-001"
     gemini_embedding_dimensions: int = 768
     gemini_max_input_tokens: int = 2048
     gemini_token_safety_margin: int = 32
     gemini_timeout_seconds: float = 15.0
+
+    @field_validator("ai_message_ack_lease_seconds")
+    @classmethod
+    def validate_ai_message_ack_lease_seconds(cls, v: int) -> int:
+        if v < 5 or v > 300:
+            raise ValueError("ai_message_ack_lease_seconds must be between 5 and 300")
+        return v
+
+    @field_validator("ai_message_lease_seconds")
+    @classmethod
+    def validate_ai_message_lease_seconds(cls, v: int) -> int:
+        if v < 15 or v > 600:
+            raise ValueError("ai_message_lease_seconds must be between 15 and 600")
+        return v
+
+    @field_validator("ai_message_max_lease_renewals", "ai_message_max_recovery_attempts")
+    @classmethod
+    def validate_non_negative_ai_message_bounds(cls, v: int) -> int:
+        if v < 0 or v > 20:
+            raise ValueError("Lease renewal and recovery attempt limits must be between 0 and 20")
+        return v
 
     @field_validator("gemini_max_input_tokens")
     @classmethod

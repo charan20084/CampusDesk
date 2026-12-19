@@ -26,6 +26,37 @@ def _n8n_headers(payload: dict) -> dict[str, str]:
     }
 
 
+def _claim_for_callback(
+    client: TestClient,
+    db_session: Session,
+    conv_id: str,
+    msg_id: str,
+    exec_id: str,
+) -> dict[str, str]:
+    from app.core.outbox.models import OutboxEvent, OutboxStatus
+    from app.modules.ai_conversations.models import AIMessage
+
+    msg = db_session.get(AIMessage, msg_id)
+    assert msg is not None
+    ev = db_session.get(OutboxEvent, msg.current_outbox_event_id)
+    assert ev is not None
+    ev.status = OutboxStatus.PROCESSED
+    db_session.commit()
+
+    claim_req = {"event_id": ev.id, "workflow_execution_id": exec_id}
+    claim_res = client.post(
+        f"/api/v1/internal/conversations/{conv_id}/messages/{msg_id}/claim",
+        content=json.dumps(claim_req),
+        headers=_n8n_headers(claim_req),
+    )
+    assert claim_res.status_code == 200
+    return {
+        "event_id": ev.id,
+        "workflow_execution_id": exec_id,
+        "lease_token": claim_res.json()["lease_token"],
+    }
+
+
 def _create_student_and_conv(client: TestClient) -> tuple[dict[str, str], str]:
     client.post(
         "/api/v1/auth/register",
@@ -83,9 +114,10 @@ def test_multi_turn_clarification_outbox_and_context_ordering(
     msg1_id = q1.json()["message_id"]
 
     # Callback asks for clarification (even if requires_human_intervention=True, no draft is created!)
+    lease1 = _claim_for_callback(client, db_session, conv_id, msg1_id, "exec-clarify-1")
     cb1_payload = {
         "message_id": msg1_id,
-        "workflow_execution_id": "exec-clarify-1",
+        **lease1,
         "processing_status": "COMPLETED",
         "assistant_reply": "Which building and lab room number do you need access to?",
         "intent": "LAB_ACCESS",
@@ -162,9 +194,10 @@ def test_multi_turn_clarification_outbox_and_context_ordering(
     ]
 
     # Final callback proposes ticket draft -> still no ticket until user confirms
+    lease2 = _claim_for_callback(client, db_session, conv_id, msg2_id, "exec-clarify-2")
     cb2_payload = {
         "message_id": msg2_id,
-        "workflow_execution_id": "exec-clarify-2",
+        **lease2,
         "processing_status": "COMPLETED",
         "assistant_reply": "I have prepared a lab access ticket for CS Block, Room 304. Please confirm.",
         "intent": "LAB_ACCESS",
@@ -187,7 +220,9 @@ def test_multi_turn_clarification_outbox_and_context_ordering(
     assert client.get("/api/v1/tickets", headers=hdr).json() == []
 
 
-def test_invalid_conversation_and_callback_state_transitions(client: TestClient) -> None:
+def test_invalid_conversation_and_callback_state_transitions(
+    client: TestClient, db_session: Session
+) -> None:
     hdr, conv_id = _create_student_and_conv(client)
     msg_id = client.post(
         f"/api/v1/conversations/{conv_id}/messages",
@@ -211,9 +246,10 @@ def test_invalid_conversation_and_callback_state_transitions(client: TestClient)
     )
 
     # Complete the message
+    lease_done = _claim_for_callback(client, db_session, conv_id, msg_id, "exec-done-1")
     p_done = {
         "message_id": msg_id,
-        "workflow_execution_id": "exec-done-1",
+        **lease_done,
         "processing_status": "COMPLETED",
         "assistant_reply": "Here is your answer.",
     }
@@ -229,7 +265,7 @@ def test_invalid_conversation_and_callback_state_transitions(client: TestClient)
     # Cannot overwrite COMPLETED with FAILED -> 409 Conflict
     p_fail = {
         "message_id": msg_id,
-        "workflow_execution_id": "exec-done-1",
+        **lease_done,
         "processing_status": "FAILED",
         "error_message": "oops",
     }
@@ -278,11 +314,28 @@ def test_concurrent_completed_callbacks_create_single_reply_and_draft(tmp_path) 
         queued = ConversationService(db).queue_user_message(conv.id, user, "Wi-Fi broken")
         conv_id = conv.id
         msg_id = queued.message_id
+        msg_obj = db.get(AIMessage, msg_id)
+        assert msg_obj is not None
+        ev_id = msg_obj.current_outbox_event_id
+        assert ev_id is not None
+        ev_obj = db.get(OutboxRepository(db).get_by_id(ev_id).__class__, ev_id)
+        assert ev_obj is not None
+        ev_obj.status = OutboxStatus.PROCESSED
+        db.commit()
+        claimed = ConversationService(db).claim_message_for_processing(
+            conversation_id=conv_id,
+            message_id=msg_id,
+            event_id=ev_id,
+            workflow_execution_id="exec-conc-1",
+        )
+        lease_token = claimed.lease_token
 
     barrier = threading.Barrier(2)
     cb_req = AICallbackRequest(
         message_id=msg_id,
+        event_id=ev_id,
         workflow_execution_id="exec-conc-1",
+        lease_token=lease_token,
         processing_status="COMPLETED",
         assistant_reply="Confirmed issue, draft created.",
         intent="WIFI",
@@ -332,7 +385,7 @@ def test_concurrent_completed_callbacks_create_single_reply_and_draft(tmp_path) 
 
 
 def test_late_callback_cannot_overwrite_escalated_or_archived_conversation(
-    client: TestClient, admin_user: User
+    client: TestClient, admin_user: User, db_session: Session
 ) -> None:
     admin_hdr = auth_header(client, "admin@campus.edu", "AdminPass123!")
     dept = client.post("/api/v1/departments", json={"code": "ESC_D", "name": "Esc Dept"}, headers=admin_hdr).json()
@@ -349,9 +402,10 @@ def test_late_callback_cannot_overwrite_escalated_or_archived_conversation(
         headers=hdr,
     ).json()["message_id"]
 
+    lease_esc = _claim_for_callback(client, db_session, conv_id, msg1_id, "exec-esc-1")
     cb_draft = {
         "message_id": msg1_id,
-        "workflow_execution_id": "exec-esc-1",
+        **lease_esc,
         "processing_status": "COMPLETED",
         "assistant_reply": "Draft ready.",
         "requires_human_intervention": True,
@@ -444,7 +498,7 @@ def test_clarification_validation_rejects_invalid_payloads(client: TestClient) -
 
 
 def test_clarification_attempt_count_semantics_and_window_independence(
-    client: TestClient,
+    client: TestClient, db_session: Session
 ) -> None:
     settings = get_settings()
     svc_hdr = {"X-Service-Token": settings.n8n_service_token}
@@ -464,9 +518,10 @@ def test_clarification_attempt_count_semantics_and_window_independence(
     ctx_after_user = client.get(f"/api/v1/internal/conversations/{conv_id}/context", headers=svc_hdr)
     assert ctx_after_user.json()["pending_clarification"]["clarification_attempt_count"] == 0
 
+    lease_norm = _claim_for_callback(client, db_session, conv_id, m1, "exec-cnt-normal")
     cb_normal = {
         "message_id": m1,
-        "workflow_execution_id": "exec-cnt-normal",
+        **lease_norm,
         "processing_status": "COMPLETED",
         "assistant_reply": "The library is open from 8 AM to 8 PM.",
         "needs_clarification": False,
@@ -492,9 +547,10 @@ def test_clarification_attempt_count_semantics_and_window_independence(
         json={"content": "My lab access is broken"},
         headers=hdr,
     ).json()["message_id"]
+    lease_fail = _claim_for_callback(client, db_session, conv_id, m_fail, "exec-cnt-fail")
     cb_fail = {
         "message_id": m_fail,
-        "workflow_execution_id": "exec-cnt-fail",
+        **lease_fail,
         "processing_status": "FAILED",
         "error_message": "Temporary timeout",
     }
@@ -519,9 +575,10 @@ def test_clarification_attempt_count_semantics_and_window_independence(
         json={"content": "Need lab access"},
         headers=hdr,
     ).json()["message_id"]
+    lease_c1 = _claim_for_callback(client, db_session, conv_id, m2, "exec-cnt-c1")
     cb_c1 = {
         "message_id": m2,
-        "workflow_execution_id": "exec-cnt-c1",
+        **lease_c1,
         "processing_status": "COMPLETED",
         "assistant_reply": "Which lab do you need access to?",
         "needs_clarification": True,
@@ -555,9 +612,10 @@ def test_clarification_attempt_count_semantics_and_window_independence(
     assert ctx_active["pending_clarification"]["is_awaiting_clarification"] is False
     assert ctx_active["pending_clarification"]["clarification_attempt_count"] == 1
 
+    lease_c2 = _claim_for_callback(client, db_session, conv_id, m3, "exec-cnt-c2")
     cb_c2 = {
         "message_id": m3,
-        "workflow_execution_id": "exec-cnt-c2",
+        **lease_c2,
         "processing_status": "COMPLETED",
         "assistant_reply": "Which building is that computer lab in?",
         "needs_clarification": True,

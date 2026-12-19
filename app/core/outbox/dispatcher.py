@@ -82,8 +82,10 @@ class OutboxDispatcher:
 
             webhook_path = _EVENT_WEBHOOK_PATHS.get(event.event_type)
             if not webhook_path:
-                self.repo.mark_failed(
+                self.repo.mark_failed_with_ai_message(
                     event.id,
+                    aggregate_type=event.aggregate_type,
+                    aggregate_id=event.aggregate_id,
                     attempts=next_attempt,
                     error_message=f"Unsupported outbox event_type '{event.event_type}'",
                 )
@@ -92,9 +94,14 @@ class OutboxDispatcher:
 
             result = self.dispatcher.dispatch_with_result(webhook_path, event.payload)
             if result.ok:
-                self.repo.mark_processed(event.id, attempts=next_attempt)
-                if event.aggregate_type == "AI_MESSAGE":
-                    self.conversations.mark_message_processing_if_pending(event.aggregate_id)
+                settings = get_settings()
+                self.repo.mark_processed_with_ai_message(
+                    event.id,
+                    aggregate_type=event.aggregate_type,
+                    aggregate_id=event.aggregate_id,
+                    attempts=next_attempt,
+                    ack_lease_seconds=settings.ai_message_ack_lease_seconds,
+                )
                 logger.info(
                     "outbox.dispatch_succeeded event_id=%s aggregate_id=%s attempts=%s",
                     event.id,
@@ -104,8 +111,10 @@ class OutboxDispatcher:
             else:
                 sanitized_err = result.error_message or "Unknown dispatch failure"
                 if result.is_permanent or next_attempt >= event.max_attempts:
-                    self.repo.mark_failed(
+                    self.repo.mark_failed_with_ai_message(
                         event.id,
+                        aggregate_type=event.aggregate_type,
+                        aggregate_id=event.aggregate_id,
                         attempts=next_attempt,
                         error_message=sanitized_err,
                     )

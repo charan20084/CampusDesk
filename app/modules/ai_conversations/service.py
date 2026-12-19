@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+from datetime import datetime, timezone
+import hmac
 import logging
 import uuid
 from sqlalchemy.orm import Session
 
 from app.core.config import get_settings
-from app.core.exceptions import ConflictError, ForbiddenError, NotFoundError, ValidationError
+from app.core.exceptions import AppException, ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.n8n_client import N8nWebhookDispatcher, WorkflowDispatcher
 from app.core.outbox.models import OutboxEvent, OutboxStatus
 from app.modules.ai_conversations.models import (
@@ -24,7 +26,9 @@ from app.modules.ai_conversations.schemas import (
     ContextMessageItem,
     ContextRequester,
     ConversationContextResponse,
+    MessageClaimResponse,
     MessageQueuedResponse,
+    MessageRenewResponse,
     PendingClarificationContext,
     TicketDraftResponse,
 )
@@ -83,6 +87,7 @@ class ConversationService:
             sender_type=MessageSenderType.USER,
             content=content.strip(),
             processing_status=ProcessingStatus.PENDING,
+            requires_claim_lease=True,
         )
         outbox_event = OutboxEvent(
             id=event_id,
@@ -161,6 +166,62 @@ class ConversationService:
             ticket_draft=latest_draft,
         )
 
+    def claim_message_for_processing(
+        self,
+        conversation_id: str,
+        message_id: str,
+        event_id: str,
+        workflow_execution_id: str,
+    ) -> MessageClaimResponse:
+        settings = get_settings()
+        claimed = self.repo.claim_message_for_processing(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            event_id=event_id,
+            workflow_execution_id=workflow_execution_id,
+            lease_seconds=settings.ai_message_lease_seconds,
+        )
+        assert claimed.lease_token is not None
+        assert claimed.lease_expires_at is not None
+        assert claimed.workflow_execution_id is not None
+        return MessageClaimResponse(
+            message_id=claimed.id,
+            conversation_id=claimed.conversation_id,
+            workflow_execution_id=claimed.workflow_execution_id,
+            lease_token=claimed.lease_token,
+            lease_expires_at=claimed.lease_expires_at,
+            processing_status=claimed.processing_status,
+        )
+
+    def renew_message_lease(
+        self,
+        conversation_id: str,
+        message_id: str,
+        event_id: str,
+        workflow_execution_id: str,
+        lease_token: str,
+    ) -> MessageRenewResponse:
+        settings = get_settings()
+        renewed = self.repo.renew_message_lease(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            event_id=event_id,
+            workflow_execution_id=workflow_execution_id,
+            lease_token=lease_token,
+            lease_seconds=settings.ai_message_lease_seconds,
+            max_lease_renewals=settings.ai_message_max_lease_renewals,
+        )
+        assert renewed.lease_expires_at is not None
+        assert renewed.workflow_execution_id is not None
+        return MessageRenewResponse(
+            message_id=renewed.id,
+            conversation_id=renewed.conversation_id,
+            workflow_execution_id=renewed.workflow_execution_id,
+            lease_expires_at=renewed.lease_expires_at,
+            lease_renewed_count=renewed.lease_renewed_count,
+            processing_status=renewed.processing_status,
+        )
+
     def handle_n8n_callback(self, conversation_id: str, callback: AICallbackRequest) -> AIMessage:
         conv = self.repo.get_conversation(conversation_id)
         if not conv:
@@ -174,29 +235,75 @@ class ConversationService:
         if user_msg.sender_type != MessageSenderType.USER:
             raise ValidationError("AI callback message_id must reference a USER message")
 
-        # Idempotency guard & invalid state transition checks
-        if user_msg.processing_status == ProcessingStatus.COMPLETED:
-            if callback.processing_status != ProcessingStatus.COMPLETED:
-                raise ConflictError("Cannot transition a COMPLETED message to a non-COMPLETED status")
-            existing_reply = self.repo.get_assistant_reply_for_parent(user_msg.id)
-            return existing_reply or user_msg
-
-        if user_msg.processing_status == ProcessingStatus.FAILED:
-            if (
-                callback.processing_status == ProcessingStatus.FAILED
-                and user_msg.workflow_execution_id == callback.workflow_execution_id
-            ):
-                return user_msg
-            raise ConflictError("Cannot transition a FAILED message without a new user message")
-
         if callback.processing_status == ProcessingStatus.PENDING:
             raise ValidationError("AI callback cannot transition a message back to PENDING")
+
+        now = datetime.now(timezone.utc)
+        require_lease = bool(user_msg.requires_claim_lease)
+
+        if require_lease:
+            if not callback.event_id or not callback.lease_token:
+                raise AppException(
+                    "event_id and lease_token are required for lease-protected callbacks",
+                    status_code=422,
+                    code="LEASE_FIELDS_REQUIRED",
+                )
+            event = self.db.get(OutboxEvent, callback.event_id)
+            if not event:
+                raise NotFoundError("OutboxEvent not found")
+            if event.aggregate_type != "AI_MESSAGE" or event.aggregate_id != user_msg.id:
+                raise ValidationError("OutboxEvent does not match the target AIMessage")
+            if user_msg.current_outbox_event_id != callback.event_id:
+                raise AppException(
+                    "OutboxEvent is stale for this AIMessage",
+                    status_code=409,
+                    code="STALE_OUTBOX_EVENT",
+                )
+
+            if user_msg.processing_status == ProcessingStatus.COMPLETED:
+                if callback.processing_status != ProcessingStatus.COMPLETED:
+                    raise ConflictError("Cannot transition a COMPLETED message to a non-COMPLETED status")
+                self._assert_lease_matches_for_idempotent_replay(user_msg, callback)
+                existing_reply = self.repo.get_assistant_reply_for_parent(user_msg.id)
+                return existing_reply or user_msg
+
+            if user_msg.processing_status == ProcessingStatus.FAILED:
+                if callback.processing_status == ProcessingStatus.FAILED:
+                    self._assert_lease_matches_for_idempotent_replay(user_msg, callback)
+                    return user_msg
+                raise ConflictError("Cannot transition a FAILED message without a new user message")
+
+            self._assert_active_lease_for_callback(user_msg, callback, now=now)
+        else:
+            # Legacy compatibility path for pre-migration messages (requires_claim_lease=False)
+            if callback.lease_token is not None or user_msg.lease_token is not None:
+                raise AppException(
+                    "Lease token is not valid for legacy message",
+                    status_code=409,
+                    code="INVALID_LEASE_TOKEN",
+                )
+            if user_msg.processing_status == ProcessingStatus.COMPLETED:
+                if callback.processing_status != ProcessingStatus.COMPLETED:
+                    raise ConflictError("Cannot transition a COMPLETED message to a non-COMPLETED status")
+                existing_reply = self.repo.get_assistant_reply_for_parent(user_msg.id)
+                return existing_reply or user_msg
+
+            if user_msg.processing_status == ProcessingStatus.FAILED:
+                if (
+                    callback.processing_status == ProcessingStatus.FAILED
+                    and user_msg.workflow_execution_id == callback.workflow_execution_id
+                ):
+                    return user_msg
+                raise ConflictError("Cannot transition a FAILED message without a new user message")
 
         if callback.processing_status == ProcessingStatus.FAILED:
             claimed = self.repo.mark_message_failed_if_active(
                 user_msg.id,
                 workflow_execution_id=callback.workflow_execution_id,
                 error_message=callback.error_message or "AI workflow execution failed",
+                require_lease=require_lease,
+                event_id=callback.event_id,
+                lease_token=callback.lease_token,
             )
             if claimed:
                 self.db.expire(user_msg)
@@ -206,11 +313,24 @@ class ConversationService:
                 refreshed
                 and refreshed.processing_status == ProcessingStatus.FAILED
                 and refreshed.workflow_execution_id == callback.workflow_execution_id
+                and (
+                    not require_lease
+                    or (
+                        refreshed.current_outbox_event_id == callback.event_id
+                        and refreshed.lease_token is not None
+                        and callback.lease_token is not None
+                        and hmac.compare_digest(refreshed.lease_token, callback.lease_token)
+                    )
+                )
             ):
                 return refreshed
+            if require_lease and refreshed:
+                self._raise_fencing_conflict(refreshed, callback, now=now)
             raise ConflictError("Message was finalized concurrently")
 
         if callback.processing_status == ProcessingStatus.PROCESSING:
+            if require_lease:
+                return user_msg
             user_msg.workflow_execution_id = callback.workflow_execution_id
             self.repo.mark_message_processing_if_pending(user_msg.id)
             return self.repo.get_message(user_msg.id) or user_msg
@@ -278,16 +398,92 @@ class ConversationService:
             assistant_msg=assistant_msg,
             target_conversation_status=target_conv_status,
             draft=draft,
+            require_lease=require_lease,
+            event_id=callback.event_id,
+            lease_token=callback.lease_token,
         )
         if won and saved_assistant is not None:
             return saved_assistant
 
-        # Another concurrent callback finalized this message first -> return idempotently
+        # Another concurrent callback finalized this message first -> return idempotently only if same execution
         refreshed = self.repo.get_message(user_msg.id)
         if refreshed and refreshed.processing_status == ProcessingStatus.COMPLETED:
+            if require_lease:
+                self._assert_lease_matches_for_idempotent_replay(refreshed, callback)
             existing_reply = self.repo.get_assistant_reply_for_parent(user_msg.id)
             return existing_reply or refreshed
+        if require_lease and refreshed:
+            self._raise_fencing_conflict(refreshed, callback, now=now)
         raise ConflictError("Message was finalized concurrently with a non-COMPLETED status")
+
+    @staticmethod
+    def _assert_lease_matches_for_idempotent_replay(
+        msg: AIMessage, callback: AICallbackRequest
+    ) -> None:
+        if msg.current_outbox_event_id != callback.event_id:
+            raise AppException(
+                "OutboxEvent is stale for this AIMessage",
+                status_code=409,
+                code="STALE_OUTBOX_EVENT",
+            )
+        if msg.workflow_execution_id != callback.workflow_execution_id:
+            raise AppException(
+                "Workflow execution ID does not match completed lease",
+                status_code=409,
+                code="EXECUTION_MISMATCH",
+            )
+        if (
+            msg.lease_token is None
+            or callback.lease_token is None
+            or not hmac.compare_digest(msg.lease_token, callback.lease_token)
+        ):
+            raise AppException(
+                "Invalid lease token for idempotent replay",
+                status_code=409,
+                code="INVALID_LEASE_TOKEN",
+            )
+
+    def _assert_active_lease_for_callback(
+        self, msg: AIMessage, callback: AICallbackRequest, *, now: datetime
+    ) -> None:
+        if msg.processing_status != ProcessingStatus.PROCESSING or msg.lease_token is None:
+            raise AppException(
+                "AIMessage is not actively claimed",
+                status_code=409,
+                code="MESSAGE_NOT_CLAIMED",
+            )
+        if msg.workflow_execution_id != callback.workflow_execution_id:
+            raise AppException(
+                "Workflow execution ID does not match active lease",
+                status_code=409,
+                code="EXECUTION_MISMATCH",
+            )
+        if callback.lease_token is None or not hmac.compare_digest(
+            msg.lease_token, callback.lease_token
+        ):
+            raise AppException(
+                "Invalid lease token",
+                status_code=409,
+                code="INVALID_LEASE_TOKEN",
+            )
+        if (
+            msg.lease_expires_at is None
+            or self.repo._as_utc(msg.lease_expires_at) <= now
+        ):
+            raise AppException(
+                "AIMessage lease has expired",
+                status_code=409,
+                code="LEASE_EXPIRED",
+            )
+
+    def _raise_fencing_conflict(
+        self, msg: AIMessage, callback: AICallbackRequest, *, now: datetime
+    ) -> None:
+        if msg.processing_status == ProcessingStatus.FAILED:
+            raise AppException("AIMessage has already failed", status_code=409, code="ALREADY_FAILED")
+        if msg.current_outbox_event_id != callback.event_id:
+            raise AppException("OutboxEvent is stale for this AIMessage", status_code=409, code="STALE_OUTBOX_EVENT")
+        self._assert_active_lease_for_callback(msg, callback, now=now)
 
     def list_drafts(self, conversation_id: str, user_id: str) -> list[TicketDraft]:
         self.get_conversation_for_user(conversation_id, user_id)

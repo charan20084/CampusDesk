@@ -67,8 +67,11 @@ def test_auth_roles_and_inactive_user(client: TestClient, admin_user: User) -> N
 
 
 def test_ai_async_202_idempotent_callback_and_ticket_confirmation(
-    client: TestClient, admin_user: User
+    client: TestClient, admin_user: User, db_session: Session
 ) -> None:
+    from app.core.outbox.models import OutboxEvent, OutboxStatus
+    from app.modules.ai_conversations.models import AIMessage
+
     admin_hdr = auth_header(client, "admin@campus.edu", "AdminPass123!")
 
     # Setup department & category
@@ -109,10 +112,28 @@ def test_ai_async_202_idempotent_callback_and_ticket_confirmation(
     # No ticket exists yet before callback & confirmation
     assert client.get("/api/v1/tickets", headers=stu_hdr).json() == []
 
+    # Simulate outbox dispatch + claim before callback
+    msg = db_session.get(AIMessage, msg_id)
+    assert msg is not None
+    ev = db_session.get(OutboxEvent, msg.current_outbox_event_id)
+    assert ev is not None
+    ev.status = OutboxStatus.PROCESSED
+    db_session.commit()
+    claim_req = {"event_id": ev.id, "workflow_execution_id": "exec-101"}
+    claim_res = client.post(
+        f"/api/v1/internal/conversations/{conv['id']}/messages/{msg_id}/claim",
+        content=json.dumps(claim_req),
+        headers=_n8n_headers(claim_req),
+    )
+    assert claim_res.status_code == 200
+    lease_token = claim_res.json()["lease_token"]
+
     # n8n callback delivers AI analysis + human intervention recommendation
     cb_payload = {
         "message_id": msg_id,
+        "event_id": ev.id,
         "workflow_execution_id": "exec-101",
+        "lease_token": lease_token,
         "processing_status": "COMPLETED",
         "assistant_reply": "This requires IT Support intervention. Would you like to create a ticket?",
         "source_references": [{"document_id": "doc-1", "title": "IT Policy", "chunk_index": 0}],

@@ -12,6 +12,7 @@ from app.core.database import SessionLocal
 from app.core.exceptions import register_exception_handlers
 from app.core.outbox.dispatcher import OutboxDispatcher
 from app.core.outbox.repository import OutboxRepository
+from app.modules.ai_conversations.repository import ConversationRepository
 
 # Import all ORM models so SQLAlchemy Base.metadata is fully populated
 from app.core.outbox import models as _outbox_models  # noqa: F401
@@ -28,7 +29,16 @@ logger = logging.getLogger(__name__)
 
 
 def _run_outbox_tick() -> None:
+    settings = get_settings()
     with SessionLocal() as db:
+        try:
+            ConversationRepository(db).recover_stale_processing_messages(
+                max_recovery_attempts=settings.ai_message_max_recovery_attempts,
+                batch_size=settings.outbox_batch_size,
+            )
+        except Exception as exc:
+            db.rollback()
+            logger.warning("Stale message recovery error: %s", type(exc).__name__)
         OutboxDispatcher(db).run_once()
 
 

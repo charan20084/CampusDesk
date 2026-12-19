@@ -197,9 +197,11 @@ Agent 1 produces a single structured JSON object per `USER` message. When sent t
 
 ### 4.2 Callback Envelope Fields (`AICallbackRequest`)
 
-When n8n posts to `POST /api/v1/internal/conversations/{conversation_id}/ai-callback`:
+When n8n posts to `POST /api/v1/internal/conversations/{conversation_id}/ai-callback` (see [AI_MESSAGE_RELIABILITY_CONTRACT.md](AI_MESSAGE_RELIABILITY_CONTRACT.md) for the full `/claim`, `/renew`, and fencing protocol):
 - `message_id` (`string`, required): Correlation ID of the `USER` message.
-- `workflow_execution_id` (`string`, required, `1..128` chars): n8n execution identifier for traceability and idempotency.
+- `event_id` (`string | null`, required for `requires_claim_lease=True`): Outbox event ID matching `AIMessage.current_outbox_event_id`.
+- `workflow_execution_id` (`string`, required, non-blank `1..128` chars): n8n execution identifier for traceability, fencing, and idempotency.
+- `lease_token` (`string | null`, required for `requires_claim_lease=True`): Active lease token obtained from `/claim`.
 - `processing_status` (`"PENDING" | "PROCESSING" | "COMPLETED" | "FAILED"`, required): Callbacks cannot revert to `PENDING`.
 - `assistant_reply` (`string | null`): User-facing assistant message (required and non-empty when `needs_clarification=true` on `COMPLETED`; on Agent 1 clarification turns, n8n constructs `assistant_reply` from Agent 1's `clarification_questions`).
 - `source_references` (`SourceReference[] | null`): Populated by Agent 2 when RAG sources are used.

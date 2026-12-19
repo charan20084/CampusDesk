@@ -12,7 +12,11 @@ from app.modules.ai_conversations.schemas import (
     ConversationContextResponse,
     ConversationCreateRequest,
     ConversationResponse,
+    MessageClaimRequest,
+    MessageClaimResponse,
     MessageQueuedResponse,
+    MessageRenewRequest,
+    MessageRenewResponse,
     PublicAIMessageResponse,
     SendMessageRequest,
     TicketDraftResponse,
@@ -112,6 +116,45 @@ def get_conversation_context(
     db: Session = Depends(get_db),
 ) -> ConversationContextResponse:
     return ConversationService(db).get_conversation_context(conversation_id, limit=limit)
+
+
+@router.post(
+    "/internal/conversations/{conversation_id}/messages/{message_id}/claim",
+    response_model=MessageClaimResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def claim_message_for_n8n(
+    conversation_id: str,
+    message_id: str,
+    payload: MessageClaimRequest,
+    db: Session = Depends(get_db),
+) -> MessageClaimResponse:
+    return ConversationService(db).claim_message_for_processing(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        event_id=payload.event_id,
+        workflow_execution_id=payload.workflow_execution_id,
+    )
+
+
+@router.post(
+    "/internal/conversations/{conversation_id}/messages/{message_id}/renew",
+    response_model=MessageRenewResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def renew_message_lease_for_n8n(
+    conversation_id: str,
+    message_id: str,
+    payload: MessageRenewRequest,
+    db: Session = Depends(get_db),
+) -> MessageRenewResponse:
+    return ConversationService(db).renew_message_lease(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        event_id=payload.event_id,
+        workflow_execution_id=payload.workflow_execution_id,
+        lease_token=payload.lease_token,
+    )
 
 
 @router.post(

@@ -1,10 +1,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
-from sqlalchemy import select, update
+from sqlalchemy import case, or_, select, update
 from sqlalchemy.orm import Session
 
 from app.core.outbox.models import OutboxEvent, OutboxStatus
+from app.modules.ai_conversations.models import AIMessage, MessageSenderType, ProcessingStatus
 
 
 class OutboxRepository:
@@ -90,6 +91,69 @@ class OutboxRepository:
         self.db.execute(stmt)
         self.db.commit()
 
+    def mark_processed_with_ai_message(
+        self,
+        event_id: str,
+        aggregate_type: str,
+        aggregate_id: str,
+        attempts: int,
+        ack_lease_seconds: int,
+    ) -> bool:
+        """Atomically mark OutboxEvent PROCESSED and transition unclaimed AIMessage to PROCESSING."""
+        now = datetime.now(timezone.utc)
+        try:
+            if aggregate_type == "AI_MESSAGE" and aggregate_id:
+                self.db.execute(
+                    update(AIMessage)
+                    .where(
+                        AIMessage.id == aggregate_id,
+                        AIMessage.sender_type == MessageSenderType.USER,
+                        AIMessage.processing_status == ProcessingStatus.PENDING,
+                        AIMessage.lease_token.is_(None),
+                        or_(
+                            AIMessage.current_outbox_event_id == event_id,
+                            AIMessage.current_outbox_event_id.is_(None),
+                        ),
+                    )
+                    .values(
+                        processing_status=ProcessingStatus.PROCESSING,
+                        lease_expires_at=case(
+                            (
+                                AIMessage.requires_claim_lease.is_(True),
+                                now + timedelta(seconds=ack_lease_seconds),
+                            ),
+                            else_=None,
+                        ),
+                        updated_at=now,
+                    )
+                )
+
+            res = self.db.execute(
+                update(OutboxEvent)
+                .where(
+                    OutboxEvent.id == event_id,
+                    OutboxEvent.status == OutboxStatus.PROCESSING,
+                )
+                .values(
+                    status=OutboxStatus.PROCESSED,
+                    attempts=attempts,
+                    processed_at=now,
+                    last_error=None,
+                    locked_at=None,
+                    lock_owner=None,
+                    updated_at=now,
+                )
+            )
+            if (res.rowcount or 0) != 1:
+                self.db.rollback()
+                return False
+
+            self.db.commit()
+            return True
+        except Exception:
+            self.db.rollback()
+            raise
+
     def schedule_retry(
         self,
         event_id: str,
@@ -130,6 +194,62 @@ class OutboxRepository:
         )
         self.db.execute(stmt)
         self.db.commit()
+
+    def mark_failed_with_ai_message(
+        self,
+        event_id: str,
+        aggregate_type: str,
+        aggregate_id: str,
+        attempts: int,
+        error_message: str,
+    ) -> bool:
+        """Atomically mark OutboxEvent FAILED and fail its associated unclaimed AIMessage."""
+        now = datetime.now(timezone.utc)
+        sanitized = error_message[:500]
+        try:
+            if aggregate_type == "AI_MESSAGE" and aggregate_id:
+                self.db.execute(
+                    update(AIMessage)
+                    .where(
+                        AIMessage.id == aggregate_id,
+                        AIMessage.sender_type == MessageSenderType.USER,
+                        AIMessage.current_outbox_event_id == event_id,
+                        AIMessage.lease_token.is_(None),
+                        AIMessage.processing_status.in_(
+                            [ProcessingStatus.PENDING, ProcessingStatus.PROCESSING]
+                        ),
+                    )
+                    .values(
+                        processing_status=ProcessingStatus.FAILED,
+                        error_message=sanitized,
+                        lease_expires_at=None,
+                        updated_at=now,
+                    )
+                )
+
+            res = self.db.execute(
+                update(OutboxEvent)
+                .where(
+                    OutboxEvent.id == event_id,
+                    OutboxEvent.status == OutboxStatus.PROCESSING,
+                )
+                .values(
+                    status=OutboxStatus.FAILED,
+                    attempts=attempts,
+                    last_error=sanitized,
+                    locked_at=None,
+                    lock_owner=None,
+                    updated_at=now,
+                )
+            )
+            if (res.rowcount or 0) != 1:
+                self.db.rollback()
+                return False
+            self.db.commit()
+            return True
+        except Exception:
+            self.db.rollback()
+            raise
 
     def reclaim_stale_locks(self, stale_after_seconds: int = 60) -> int:
         """Reset PROCESSING events whose lock expired (e.g. after a process crash)."""

@@ -4,7 +4,7 @@ import enum
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, JSON, String, Text
+from sqlalchemy import Boolean, DateTime, Enum, ForeignKey, Index, Integer, JSON, String, Text, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.core.database import Base
@@ -62,6 +62,9 @@ class AIConversation(Base):
 
 class AIMessage(Base):
     __tablename__ = "ai_messages"
+    __table_args__ = (
+        Index("ix_ai_messages_status_lease_expires", "processing_status", "lease_expires_at"),
+    )
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=lambda: str(uuid.uuid4()))
     conversation_id: Mapped[str] = mapped_column(
@@ -77,6 +80,34 @@ class AIMessage(Base):
         default=ProcessingStatus.COMPLETED,
     )
     workflow_execution_id: Mapped[str | None] = mapped_column(String(128), index=True, nullable=True)
+    current_outbox_event_id: Mapped[str | None] = mapped_column(
+        String(36),
+        ForeignKey("outbox_events.id", ondelete="SET NULL"),
+        index=True,
+        nullable=True,
+    )
+    requires_claim_lease: Mapped[bool] = mapped_column(
+        Boolean,
+        nullable=False,
+        default=False,
+        server_default=text("false"),
+    )
+    lease_token: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), index=True, nullable=True
+    )
+    lease_renewed_count: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
+    recovery_attempts: Mapped[int] = mapped_column(
+        Integer,
+        nullable=False,
+        default=0,
+        server_default=text("0"),
+    )
     parent_message_id: Mapped[str | None] = mapped_column(String(36), nullable=True)
     source_references: Mapped[list[dict] | None] = mapped_column(JSON, nullable=True)
     analysis_metadata: Mapped[dict | None] = mapped_column(JSON, nullable=True)

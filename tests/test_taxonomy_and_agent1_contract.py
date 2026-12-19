@@ -29,6 +29,37 @@ def _n8n_headers(payload: dict) -> dict[str, str]:
     }
 
 
+def _claim_for_callback(
+    client: TestClient,
+    db_session: Session,
+    conv_id: str,
+    msg_id: str,
+    exec_id: str,
+) -> dict[str, str]:
+    from app.core.outbox.models import OutboxEvent, OutboxStatus
+    from app.modules.ai_conversations.models import AIMessage
+
+    msg = db_session.get(AIMessage, msg_id)
+    assert msg is not None
+    ev = db_session.get(OutboxEvent, msg.current_outbox_event_id)
+    assert ev is not None
+    ev.status = OutboxStatus.PROCESSED
+    db_session.commit()
+
+    claim_req = {"event_id": ev.id, "workflow_execution_id": exec_id}
+    claim_res = client.post(
+        f"/api/v1/internal/conversations/{conv_id}/messages/{msg_id}/claim",
+        content=json.dumps(claim_req),
+        headers=_n8n_headers(claim_req),
+    )
+    assert claim_res.status_code == 200
+    return {
+        "event_id": ev.id,
+        "workflow_execution_id": exec_id,
+        "lease_token": claim_res.json()["lease_token"],
+    }
+
+
 def test_internal_taxonomy_auth_and_active_filtering(
     client: TestClient, db_session: Session, admin_user: User
 ) -> None:
@@ -95,7 +126,7 @@ def test_internal_taxonomy_auth_and_active_filtering(
     assert grv_dept["categories"][0]["requires_confidential_handling"] is True
 
 
-def test_agent1_callback_validation_and_persistence(client: TestClient) -> None:
+def test_agent1_callback_validation_and_persistence(client: TestClient, db_session: Session) -> None:
     settings = get_settings()
     client.post(
         "/api/v1/auth/register",
@@ -132,9 +163,10 @@ def test_agent1_callback_validation_and_persistence(client: TestClient) -> None:
         assert r.status_code == 422, f"Expected 422 for {bad}, got {r.status_code}"
 
     # Valid Agent 1 callback persists semantic intent, primary_request_type, confidence, and extracted_fields
+    lease = _claim_for_callback(client, db_session, conv_id, msg_id, "e-good-1")
     good = {
         "message_id": msg_id,
-        "workflow_execution_id": "e-good-1",
+        **lease,
         "processing_status": "COMPLETED",
         "assistant_reply": "I understand you are reporting a Wi-Fi outage in Block C Room 202.",
         "intent": "NETWORK_OUTAGE",
@@ -175,7 +207,7 @@ def test_agent1_callback_validation_and_persistence(client: TestClient) -> None:
         assert "workflow_execution_id" not in item
 
 
-def test_extracted_fields_security_and_bounds(client: TestClient) -> None:
+def test_extracted_fields_security_and_bounds(client: TestClient, db_session: Session) -> None:
     settings = get_settings()
     client.post(
         "/api/v1/auth/register",
@@ -307,9 +339,10 @@ def test_extracted_fields_security_and_bounds(client: TestClient) -> None:
         assert res.status_code == 422
 
     # Legitimate business keys remain accepted
+    lease = _claim_for_callback(client, db_session, conv_id, user_msg_id, "e-valid-1")
     valid_payload = {
         "message_id": user_msg_id,
-        "workflow_execution_id": "e-valid-1",
+        **lease,
         "processing_status": "COMPLETED",
         "assistant_reply": "Recorded your hostel Wi-Fi details.",
         "extracted_fields": {
@@ -332,7 +365,9 @@ def test_extracted_fields_security_and_bounds(client: TestClient) -> None:
     assert "workflow_execution_id" in valid_res.json()
 
 
-def test_multiple_requests_detected_persistence_and_validation(client: TestClient) -> None:
+def test_multiple_requests_detected_persistence_and_validation(
+    client: TestClient, db_session: Session
+) -> None:
     settings = get_settings()
     client.post(
         "/api/v1/auth/register",
@@ -370,9 +405,10 @@ def test_multiple_requests_detected_persistence_and_validation(client: TestClien
     )
     assert bad_res.status_code == 422
 
+    lease = _claim_for_callback(client, db_session, conv_id, msg_id, "e-multi-good")
     good_payload = {
         "message_id": msg_id,
-        "workflow_execution_id": "e-multi-good",
+        **lease,
         "processing_status": "COMPLETED",
         "assistant_reply": "I noticed two separate requests. Please confirm which one you want to handle first.",
         "primary_request_type": "UNCLEAR",

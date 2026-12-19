@@ -135,7 +135,9 @@ class SourceReference(BaseModel):
 
 class AICallbackRequest(BaseModel):
     message_id: str
+    event_id: str | None = Field(default=None, min_length=1, max_length=36)
     workflow_execution_id: str = Field(..., min_length=1, max_length=128)
+    lease_token: str | None = Field(default=None, min_length=1, max_length=64)
     processing_status: ProcessingStatus
     assistant_reply: str | None = None
     source_references: list[SourceReference] | None = None
@@ -154,6 +156,16 @@ class AICallbackRequest(BaseModel):
     proposed_description: str | None = None
     missing_information: list[str] | None = Field(default=None, max_length=10)
     error_message: str | None = None
+
+    @field_validator("workflow_execution_id", "event_id", "lease_token")
+    @classmethod
+    def validate_non_blank_identifiers(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Identifier must not be blank or whitespace-only")
+        return stripped
 
     @field_validator("primary_request_type")
     @classmethod
@@ -313,4 +325,33 @@ class ConversationContextResponse(BaseModel):
     original_user_request: str | None
     messages: list[ContextMessageItem]
     pending_clarification: PendingClarificationContext
-    ticket_draft: TicketDraftResponse | None = None
+    ticket_draft: TicketDraftResponse | None
+
+
+class MessageClaimRequest(BaseModel):
+    event_id: str = Field(..., min_length=1, max_length=36)
+    workflow_execution_id: str = Field(..., min_length=1, max_length=128)
+
+
+class MessageClaimResponse(BaseModel):
+    message_id: str
+    conversation_id: str
+    workflow_execution_id: str
+    lease_token: str
+    lease_expires_at: datetime
+    processing_status: ProcessingStatus
+
+
+class MessageRenewRequest(BaseModel):
+    event_id: str = Field(..., min_length=1, max_length=36)
+    workflow_execution_id: str = Field(..., min_length=1, max_length=128)
+    lease_token: str = Field(..., min_length=1, max_length=64)
+
+
+class MessageRenewResponse(BaseModel):
+    message_id: str
+    conversation_id: str
+    workflow_execution_id: str
+    lease_expires_at: datetime
+    lease_renewed_count: int
+    processing_status: ProcessingStatus = None
