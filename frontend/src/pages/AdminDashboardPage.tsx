@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
   ArrowRight,
   Building2,
   CheckCircle2,
@@ -14,6 +13,8 @@ import {
   Users,
 } from 'lucide-react'
 import { DashboardLayout } from '../layouts/DashboardLayout'
+import { PageHeader } from '../components/ui/PageHeader'
+import { AlertBanner } from '../components/ui/AlertBanner'
 import { TicketPriorityBadge, TicketStatusBadge } from '../components/TicketBadges'
 import { ticketService } from '../services/ticketService'
 import { adminService } from '../services/adminService'
@@ -105,117 +106,121 @@ export function AdminDashboardPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-900">Admin Platform Overview</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Live operational summary across tickets, departments, and user accounts.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadData(true)}
-            disabled={loading || refreshing}
-            className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:self-auto"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
+        <PageHeader
+          title="Admin Platform Overview"
+          description="Live operational summary across tickets, departments, and user accounts."
+          actions={
+            <button
+              type="button"
+              onClick={() => void loadData(true)}
+              disabled={loading || refreshing}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-cd-border bg-cd-surface-elevated px-3.5 text-sm font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          }
+        />
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <AlertBanner variant="error" message={error} />}
 
         {loading ? (
-          <div className="flex items-center justify-center rounded-xl border border-slate-200 bg-white py-20 text-slate-400">
+          <div className="cd-card flex items-center justify-center rounded-xl py-20 text-cd-text-muted">
             <Loader2 className="h-6 w-6 animate-spin" />
           </div>
         ) : (
           <>
-            {/* Ticket KPI cards */}
+            {/* Existing 4 Ticket KPI cards */}
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between text-sm text-slate-600">
+              <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
                   <span>Total Tickets</span>
-                  <TicketIcon className="h-4 w-4 text-slate-400" />
+                  <TicketIcon className="h-4 w-4 text-cd-text-muted" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">{stats.total}</p>
+                <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+                  {stats.total}
+                </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between text-sm text-slate-600">
+              <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
                   <span>Open</span>
-                  <Inbox className="h-4 w-4 text-sky-500" />
+                  <Inbox className="h-4 w-4 text-cd-info-text" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">{stats.open}</p>
+                <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+                  {stats.open}
+                </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between text-sm text-slate-600">
+              <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
                   <span>In Progress</span>
-                  <Clock className="h-4 w-4 text-violet-600" />
+                  <Clock className="h-4 w-4 text-cd-interactive" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">{stats.inProgress}</p>
+                <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+                  {stats.inProgress}
+                </p>
               </div>
-              <div className="rounded-xl border border-slate-200 bg-white p-5">
-                <div className="flex items-center justify-between text-sm text-slate-600">
+              <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+                <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
                   <span>Resolved / Closed</span>
-                  <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                  <CheckCircle2 className="h-4 w-4 text-cd-success-text" />
                 </div>
-                <p className="mt-2 text-2xl font-semibold text-slate-900">{stats.resolvedClosed}</p>
+                <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+                  {stats.resolvedClosed}
+                </p>
               </div>
             </div>
 
-            {/* Shortcuts */}
+            {/* Existing 3 Shortcuts */}
             <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
               <Link
                 to="/tickets"
-                className="group rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-indigo-300 hover:bg-indigo-50/30"
+                className="cd-card-interactive group rounded-xl border border-cd-border bg-cd-surface p-5 hover:border-cd-interactive"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-slate-600">Global Ticket Queue</span>
-                  <TicketIcon className="h-4 w-4 text-indigo-600" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-cd-text-muted">
+                    Global Ticket Queue
+                  </span>
+                  <TicketIcon className="h-4 w-4 text-cd-interactive" />
                 </div>
-                <p className="mt-2 flex items-center gap-1.5 text-base font-semibold text-slate-900 group-hover:text-indigo-700">
+                <p className="mt-2.5 flex items-center gap-1.5 text-base font-semibold tracking-tight text-cd-text group-hover:text-cd-interactive">
                   Manage Tickets
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Filter across departments &amp; statuses</p>
+                <p className="mt-1 text-xs text-cd-text-muted">Filter across departments &amp; statuses</p>
               </Link>
 
               <Link
                 to="/admin/departments"
-                className="group rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-indigo-300 hover:bg-indigo-50/30"
+                className="cd-card-interactive group rounded-xl border border-cd-border bg-cd-surface p-5 hover:border-cd-interactive"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-slate-600">Departments</span>
-                  <Building2 className="h-4 w-4 text-indigo-600" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-cd-text-muted">
+                    Departments
+                  </span>
+                  <Building2 className="h-4 w-4 text-cd-interactive" />
                 </div>
-                <p className="mt-2 flex items-center gap-1.5 text-base font-semibold text-slate-900 group-hover:text-indigo-700">
+                <p className="cd-tabular mt-2.5 flex items-center gap-1.5 text-base font-semibold tracking-tight text-cd-text group-hover:text-cd-interactive">
                   {departments.length} Configured
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </p>
-                <p className="mt-1 text-xs text-slate-500">Read-only department &amp; category view</p>
+                <p className="mt-1 text-xs text-cd-text-muted">Read-only department &amp; category view</p>
               </Link>
 
               <Link
                 to="/admin/users"
-                className="group rounded-xl border border-slate-200 bg-white p-5 transition-colors hover:border-indigo-300 hover:bg-indigo-50/30"
+                className="cd-card-interactive group rounded-xl border border-cd-border bg-cd-surface p-5 hover:border-cd-interactive"
               >
                 <div className="flex items-center justify-between">
-                  <span className="text-sm font-medium text-slate-600">Users &amp; Staff</span>
-                  <Users className="h-4 w-4 text-indigo-600" />
+                  <span className="text-xs font-semibold uppercase tracking-wider text-cd-text-muted">
+                    Users &amp; Staff
+                  </span>
+                  <Users className="h-4 w-4 text-cd-interactive" />
                 </div>
-                <p className="mt-2 flex items-center gap-1.5 text-base font-semibold text-slate-900 group-hover:text-indigo-700">
+                <p className="cd-tabular mt-2.5 flex items-center gap-1.5 text-base font-semibold tracking-tight text-cd-text group-hover:text-cd-interactive">
                   {users.length} Accounts
-                  <ArrowRight className="h-4 w-4" />
+                  <ArrowRight className="h-4 w-4 transition-transform group-hover:translate-x-0.5" />
                 </p>
-                <p className="mt-1 text-xs text-slate-500">
+                <p className="cd-tabular mt-1 text-xs text-cd-text-muted">
                   {roleCounts.STAFF} staff · {roleCounts.STUDENT} students · {roleCounts.FACULTY} faculty
                 </p>
               </Link>
@@ -223,52 +228,60 @@ export function AdminDashboardPage() {
 
             {/* Department distribution + Recent activity */}
             <div className="grid grid-cols-1 gap-6 lg:grid-cols-3">
-              <section className="rounded-xl border border-slate-200 bg-white p-5">
-                <h3 className="text-sm font-semibold text-slate-900">Tickets by Department</h3>
-                {departmentDistribution.length === 0 ? (
-                  <p className="mt-4 text-xs text-slate-500">No departments found.</p>
-                ) : (
-                  <ul className="mt-4 space-y-3">
-                    {departmentDistribution.map((dept) => {
-                      const pct = Math.round((dept.count / maxDeptCount) * 100)
-                      return (
-                        <li key={dept.id}>
-                          <div className="flex items-center justify-between text-xs">
-                            <span className="truncate font-medium text-slate-700">{dept.name}</span>
-                            <span className="font-semibold text-slate-900">{dept.count}</span>
-                          </div>
-                          <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-slate-100">
-                            <div
-                              className="h-full rounded-full bg-indigo-600"
-                              style={{ width: `${dept.count > 0 ? Math.max(pct, 6) : 0}%` }}
-                            />
-                          </div>
-                        </li>
-                      )
-                    })}
-                  </ul>
-                )}
+              <section className="cd-card overflow-hidden rounded-xl">
+                <div className="border-b border-cd-border bg-cd-surface-elevated/60 px-5 py-3.5">
+                  <h3 className="text-sm font-semibold text-cd-text">Tickets by Department</h3>
+                </div>
+                <div className="p-5">
+                  {departmentDistribution.length === 0 ? (
+                    <p className="text-xs text-cd-text-muted">No departments found.</p>
+                  ) : (
+                    <ul className="space-y-3.5">
+                      {departmentDistribution.map((dept) => {
+                        const pct = Math.round((dept.count / maxDeptCount) * 100)
+                        return (
+                          <li key={dept.id}>
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="truncate font-medium text-cd-text-secondary">
+                                {dept.name}
+                              </span>
+                              <span className="cd-tabular font-semibold text-cd-text">
+                                {dept.count}
+                              </span>
+                            </div>
+                            <div className="mt-1.5 h-2 w-full overflow-hidden rounded-full bg-cd-surface-muted">
+                              <div
+                                className="h-full rounded-full bg-cd-interactive transition-[width] duration-300"
+                                style={{ width: `${dept.count > 0 ? Math.max(pct, 6) : 0}%` }}
+                              />
+                            </div>
+                          </li>
+                        )
+                      })}
+                    </ul>
+                  )}
+                </div>
               </section>
 
-              <section className="rounded-xl border border-slate-200 bg-white lg:col-span-2">
-                <div className="flex items-center justify-between border-b border-slate-200 px-5 py-3.5">
-                  <h3 className="text-sm font-semibold text-slate-900">Recent Ticket Activity</h3>
+              <section className="cd-card overflow-hidden rounded-xl lg:col-span-2">
+                <div className="flex items-center justify-between border-b border-cd-border bg-cd-surface-elevated/60 px-5 py-3.5">
+                  <h3 className="text-sm font-semibold text-cd-text">Recent Ticket Activity</h3>
                   <Link
                     to="/tickets"
-                    className="text-xs font-medium text-indigo-600 hover:text-indigo-700"
+                    className="text-xs font-semibold text-cd-interactive hover:underline"
                   >
                     View all
                   </Link>
                 </div>
 
                 {recentTickets.length === 0 ? (
-                  <p className="px-5 py-10 text-center text-sm text-slate-500">
+                  <p className="px-5 py-10 text-center text-sm text-cd-text-muted">
                     No tickets have been created yet.
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
-                    <table className="w-full min-w-[540px] divide-y divide-slate-100 text-left text-sm">
-                      <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+                    <table className="w-full min-w-[540px] divide-y divide-cd-border-subtle text-left text-sm">
+                      <thead className="bg-cd-surface-elevated text-[11px] font-semibold uppercase tracking-wider text-cd-text-muted">
                         <tr>
                           <th className="px-5 py-2.5">Ticket</th>
                           <th className="px-4 py-2.5">Department</th>
@@ -277,24 +290,24 @@ export function AdminDashboardPage() {
                           <th className="px-5 py-2.5 text-right">Created</th>
                         </tr>
                       </thead>
-                      <tbody className="divide-y divide-slate-100">
+                      <tbody className="divide-y divide-cd-border-subtle">
                         {recentTickets.map((t) => (
-                          <tr key={t.id} className="hover:bg-slate-50/70">
+                          <tr key={t.id} className="transition-colors hover:bg-cd-surface-muted/45">
                             <td className="px-5 py-3">
                               <Link
                                 to={`/tickets/${t.id}`}
-                                className="font-medium text-slate-900 hover:text-indigo-700"
+                                className="font-medium text-cd-text hover:text-cd-interactive"
                               >
                                 {t.is_sensitive ? 'Confidential Grievance' : t.title}
                               </Link>
-                              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-slate-500">
-                                <span>{t.ticket_number}</span>
+                              <div className="mt-0.5 flex items-center gap-1.5 text-xs text-cd-text-muted">
+                                <span className="cd-tabular font-mono">{t.ticket_number}</span>
                                 {t.is_sensitive && (
-                                  <ShieldAlert className="h-3 w-3 text-amber-600" />
+                                  <ShieldAlert className="h-3 w-3 text-cd-warning-text" />
                                 )}
                               </div>
                             </td>
-                            <td className="px-4 py-3 text-xs text-slate-600">
+                            <td className="px-4 py-3 text-xs text-cd-text-secondary">
                               {deptById.get(t.department_id) ?? 'Department'}
                             </td>
                             <td className="px-4 py-3">
@@ -303,7 +316,7 @@ export function AdminDashboardPage() {
                             <td className="px-4 py-3">
                               <TicketStatusBadge status={t.status} />
                             </td>
-                            <td className="px-5 py-3 text-right text-xs text-slate-500 whitespace-nowrap">
+                            <td className="cd-tabular px-5 py-3 text-right text-xs text-cd-text-muted whitespace-nowrap">
                               {new Date(t.created_at).toLocaleDateString()}
                             </td>
                           </tr>

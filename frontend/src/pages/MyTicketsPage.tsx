@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
   Inbox,
   Loader2,
   MessageSquare,
@@ -10,6 +9,8 @@ import {
   ShieldAlert,
 } from 'lucide-react'
 import { DashboardLayout } from '../layouts/DashboardLayout'
+import { PageHeader } from '../components/ui/PageHeader'
+import { AlertBanner } from '../components/ui/AlertBanner'
 import {
   TicketPriorityBadge,
   TicketStatusBadge,
@@ -98,54 +99,44 @@ export function MyTicketsPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-900">My Tickets</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Track your submitted support requests and view public updates from campus staff.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Link
-              to="/assistant"
-              className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-600 px-3.5 py-2 text-sm font-medium text-white hover:bg-indigo-700"
-            >
-              <MessageSquare className="h-4 w-4" />
-              Ask Assistant
-            </Link>
-            <button
-              type="button"
-              onClick={() => void loadData(true)}
-              disabled={loading || refreshing}
-              className="inline-flex items-center gap-2 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60"
-            >
-              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-              Refresh
-            </button>
-          </div>
-        </div>
+        <PageHeader
+          title="My Tickets"
+          description="Track your submitted support requests and view public updates from campus staff."
+          actions={
+            <>
+              <Link
+                to="/assistant"
+                className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-cd-accent px-3.5 text-sm font-medium text-white transition-colors hover:bg-cd-accent-hover"
+              >
+                <MessageSquare className="h-4 w-4" />
+                Ask Assistant
+              </Link>
+              <button
+                type="button"
+                onClick={() => void loadData(true)}
+                disabled={loading || refreshing}
+                className="inline-flex h-9 items-center gap-2 rounded-lg border border-cd-border bg-cd-surface-elevated px-3.5 text-sm font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted disabled:opacity-60"
+              >
+                <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+                Refresh
+              </button>
+            </>
+          }
+        />
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
+        {error && <AlertBanner variant="error" message={error} />}
 
-        <div className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
+        <div className="cd-card overflow-hidden rounded-xl">
+          <div className="flex flex-col gap-3 border-b border-cd-border bg-cd-surface-elevated/50 p-4 sm:flex-row sm:items-center sm:justify-between">
             <div className="relative flex-1 sm:max-w-xs">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cd-text-muted" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search reference or subject…"
                 aria-label="Search my tickets"
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20"
+                className="h-9 w-full rounded-lg border border-cd-border bg-cd-surface-elevated pl-9 pr-3 text-sm text-cd-text placeholder:text-cd-text-muted/75 focus:border-cd-focus focus:outline-none focus:ring-2 focus:ring-cd-focus/25"
               />
             </div>
 
@@ -153,7 +144,7 @@ export function MyTicketsPage() {
               value={statusFilter}
               onChange={(e) => setStatusFilter(e.target.value as 'ALL' | TicketStatus)}
               aria-label="Filter by status"
-              className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+              className="h-9 rounded-lg border border-cd-border bg-cd-surface-elevated px-3 text-xs font-medium text-cd-text-secondary focus:border-cd-focus focus:outline-none"
             >
               {STATUS_FILTERS.map((s) => (
                 <option key={s} value={s}>
@@ -164,14 +155,14 @@ export function MyTicketsPage() {
           </div>
 
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400">
+            <div className="flex items-center justify-center py-16 text-cd-text-muted">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : filteredTickets.length === 0 ? (
             <div className="px-6 py-14 text-center">
-              <Inbox className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-3 text-sm font-medium text-slate-700">No tickets found</p>
-              <p className="mt-1 text-xs text-slate-500">
+              <Inbox className="mx-auto h-8 w-8 text-cd-border" />
+              <p className="mt-3 text-sm font-medium text-cd-text-secondary">No tickets found</p>
+              <p className="mt-1 text-xs text-cd-text-muted">
                 {tickets.length === 0
                   ? 'Need help? Start a chat with the AI Assistant to get answers or create a ticket.'
                   : 'Try clearing your search or status filter.'}
@@ -179,43 +170,43 @@ export function MyTicketsPage() {
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[740px] divide-y divide-slate-200 text-left text-sm">
-                <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+              <table className="w-full min-w-[760px] divide-y divide-cd-border text-left text-sm">
+                <thead className="bg-cd-surface-elevated text-[11px] font-semibold uppercase tracking-wider text-cd-text-muted">
                   <tr>
-                    <th className="px-4 py-3">Subject</th>
+                    <th className="px-5 py-3">Subject</th>
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3">Priority</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Created</th>
                     <th className="px-4 py-3">Updated</th>
-                    <th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-5 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
+                <tbody className="divide-y divide-cd-border-subtle bg-cd-surface">
                   {filteredTickets.map((t) => (
-                    <tr key={t.id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3.5">
+                    <tr key={t.id} className="transition-colors hover:bg-cd-surface-muted/45">
+                      <td className="px-5 py-3.5">
                         <Link
                           to={`/my-tickets/${t.id}`}
-                          className="font-medium text-slate-900 hover:text-indigo-700"
+                          className="font-medium text-cd-text hover:text-cd-interactive"
                         >
                           {t.title}
                         </Link>
-                        <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                          <span className="font-mono">{t.ticket_number}</span>
+                        <div className="mt-0.5 flex items-center gap-2 text-xs text-cd-text-muted">
+                          <span className="cd-tabular font-mono">{t.ticket_number}</span>
                           {t.is_sensitive && (
-                            <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                            <span className="inline-flex items-center gap-1 rounded bg-cd-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-cd-warning-text">
                               <ShieldAlert className="h-3 w-3" />
                               Confidential
                             </span>
                           )}
                         </div>
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-600">
-                        <p className="font-medium text-slate-700">
+                      <td className="px-4 py-3.5 text-xs">
+                        <p className="font-medium text-cd-text-secondary">
                           {catById.get(t.category_id) ?? 'Category'}
                         </p>
-                        <p className="text-slate-400">
+                        <p className="text-cd-text-muted">
                           {deptById.get(t.department_id) ?? 'Department'}
                         </p>
                       </td>
@@ -225,16 +216,16 @@ export function MyTicketsPage() {
                       <td className="px-4 py-3.5">
                         <TicketStatusBadge status={t.status} />
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                      <td className="cd-tabular px-4 py-3.5 text-xs text-cd-text-muted whitespace-nowrap">
                         {new Date(t.created_at).toLocaleDateString()}
                       </td>
-                      <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                      <td className="cd-tabular px-4 py-3.5 text-xs text-cd-text-muted whitespace-nowrap">
                         {new Date(t.updated_at).toLocaleDateString()}
                       </td>
-                      <td className="px-4 py-3.5 text-right">
+                      <td className="px-5 py-3.5 text-right">
                         <Link
                           to={`/my-tickets/${t.id}`}
-                          className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                          className="inline-flex h-8 items-center rounded-lg border border-cd-border bg-cd-surface-elevated px-3 text-xs font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted"
                         >
                           View
                         </Link>

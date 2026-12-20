@@ -10,19 +10,19 @@ export const ALLOWED_NEXT_STATUSES: Record<TicketStatus, TicketStatus[]> = {
 }
 
 const STATUS_STYLES: Record<TicketStatus, string> = {
-  OPEN: 'bg-sky-50 text-sky-700 border-sky-200',
-  ASSIGNED: 'bg-indigo-50 text-indigo-700 border-indigo-200',
-  IN_PROGRESS: 'bg-violet-50 text-violet-700 border-violet-200',
-  WAITING_FOR_REQUESTER: 'bg-amber-50 text-amber-800 border-amber-200',
-  RESOLVED: 'bg-emerald-50 text-emerald-700 border-emerald-200',
-  CLOSED: 'bg-slate-100 text-slate-600 border-slate-200',
+  OPEN: 'bg-cd-info-bg text-cd-info-text border-cd-info-border',
+  ASSIGNED: 'bg-cd-brand-soft text-cd-brand-text border-cd-border',
+  IN_PROGRESS: 'bg-cd-interactive-soft text-cd-interactive border-cd-interactive/40',
+  WAITING_FOR_REQUESTER: 'bg-cd-warning-bg text-cd-warning-text border-cd-warning-border',
+  RESOLVED: 'bg-cd-success-bg text-cd-success-text border-cd-success-border',
+  CLOSED: 'bg-cd-surface-muted text-cd-text-muted border-cd-border',
 }
 
 const PRIORITY_STYLES: Record<TicketPriority, string> = {
-  LOW: 'bg-slate-100 text-slate-700',
-  MEDIUM: 'bg-blue-50 text-blue-700',
-  HIGH: 'bg-orange-50 text-orange-700',
-  URGENT: 'bg-red-50 text-red-700',
+  LOW: 'bg-cd-surface-muted text-cd-text-secondary border border-cd-border-subtle',
+  MEDIUM: 'bg-cd-info-bg text-cd-info-text border border-cd-info-border',
+  HIGH: 'bg-cd-warning-bg text-cd-warning-text border border-cd-warning-border',
+  URGENT: 'bg-cd-danger-bg text-cd-danger-text border border-cd-danger-border',
 }
 
 export function formatStatusText(status: TicketStatus | string): string {

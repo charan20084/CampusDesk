@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { AlertCircle, CheckCircle2, Loader2, RefreshCw, Search, Users } from 'lucide-react'
+import { Loader2, RefreshCw, Search, Users } from 'lucide-react'
 import { DashboardLayout } from '../layouts/DashboardLayout'
+import { PageHeader } from '../components/ui/PageHeader'
+import { AlertBanner } from '../components/ui/AlertBanner'
 import { adminService } from '../services/adminService'
 import { ApiError } from '../services/apiClient'
 import { useAuth } from '../auth/AuthContext'
@@ -74,9 +76,7 @@ export function AdminUsersPage() {
     try {
       const updated = await adminService.updateUserStatus(target.id, !target.is_active)
       setUsers((prev) => prev.map((u) => (u.id === updated.id ? updated : u)))
-      setNotice(
-        `${updated.full_name} is now ${updated.is_active ? 'active' : 'inactive'}.`,
-      )
+      setNotice(`${updated.full_name} is now ${updated.is_active ? 'active' : 'inactive'}.`)
     } catch (err) {
       setError(err instanceof ApiError ? err.message : 'Unable to update user status.')
     } finally {
@@ -87,56 +87,37 @@ export function AdminUsersPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-900">Users &amp; Staff Directory</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              View accounts, roles, staff department assignments, and active status.
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadData()}
-            disabled={loading}
-            className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 sm:self-auto"
-          >
-            <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
+        <PageHeader
+          title="Users & Staff Directory"
+          description="View accounts, roles, staff department assignments, and active status."
+          actions={
+            <button
+              type="button"
+              onClick={() => void loadData()}
+              disabled={loading}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-cd-border bg-cd-surface-elevated px-3.5 text-sm font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          }
+        />
 
-        {notice && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{notice}</span>
-          </div>
-        )}
+        {notice && <AlertBanner variant="success" message={notice} />}
+        {error && <AlertBanner variant="error" message={error} />}
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        <div className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-col gap-3 border-b border-slate-200 p-4 sm:flex-row sm:items-center sm:justify-between">
-            <div className="flex flex-wrap gap-1.5">
+        <div className="cd-card overflow-hidden rounded-xl">
+          <div className="flex flex-col gap-3 border-b border-cd-border bg-cd-surface-elevated/50 p-4 sm:flex-row sm:items-center sm:justify-between">
+            <div className="inline-flex flex-wrap gap-1 rounded-lg border border-cd-border-subtle bg-cd-surface-muted/60 p-1">
               {ROLE_FILTERS.map((r) => (
                 <button
                   key={r}
                   type="button"
                   onClick={() => setRoleFilter(r)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
                     roleFilter === r
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-cd-accent text-white'
+                      : 'text-cd-text-secondary hover:text-cd-text'
                   }`}
                 >
                   {r}
@@ -144,31 +125,31 @@ export function AdminUsersPage() {
               ))}
             </div>
             <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+              <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cd-text-muted" />
               <input
                 type="search"
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 placeholder="Search name or email…"
                 aria-label="Search users"
-                className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 sm:w-64"
+                className="h-9 w-full rounded-lg border border-cd-border bg-cd-surface-elevated pl-9 pr-3 text-sm text-cd-text placeholder:text-cd-text-muted/75 focus:border-cd-focus focus:outline-none focus:ring-2 focus:ring-cd-focus/25 sm:w-64"
               />
             </div>
           </div>
 
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400">
+            <div className="flex items-center justify-center py-16 text-cd-text-muted">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : filteredUsers.length === 0 ? (
             <div className="px-6 py-14 text-center">
-              <Users className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-3 text-sm font-medium text-slate-700">No matching users</p>
+              <Users className="mx-auto h-8 w-8 text-cd-border" />
+              <p className="mt-3 text-sm font-medium text-cd-text-secondary">No matching users</p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[680px] divide-y divide-slate-100 text-left text-sm">
-                <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+              <table className="w-full min-w-[680px] divide-y divide-cd-border-subtle text-left text-sm">
+                <thead className="bg-cd-surface-elevated text-[11px] font-semibold uppercase tracking-wider text-cd-text-muted">
                   <tr>
                     <th className="px-5 py-3">User</th>
                     <th className="px-4 py-3">Role</th>
@@ -177,44 +158,49 @@ export function AdminUsersPage() {
                     <th className="px-5 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100">
+                <tbody className="divide-y divide-cd-border-subtle">
                   {filteredUsers.map((u) => {
                     const isSelf = u.id === currentUser?.id
                     const dept = staffDeptByUserId.get(u.id)
                     return (
-                      <tr key={u.id} className="hover:bg-slate-50/70">
-                        <td className="px-5 py-3">
-                          <p className="font-medium text-slate-900">{u.full_name}</p>
-                          <p className="text-xs text-slate-500">{u.email}</p>
+                      <tr key={u.id} className="transition-colors hover:bg-cd-surface-muted/45">
+                        <td className="px-5 py-3.5">
+                          <p className="font-medium text-cd-text">{u.full_name}</p>
+                          <p className="text-xs text-cd-text-muted">{u.email}</p>
                         </td>
-                        <td className="px-4 py-3">
-                          <span className="rounded-md bg-slate-100 px-2 py-0.5 text-xs font-medium text-slate-700">
+                        <td className="px-4 py-3.5">
+                          <span className="rounded-md border border-cd-border-subtle bg-cd-brand-soft px-2 py-0.5 text-xs font-medium text-cd-text-secondary">
                             {u.role}
                           </span>
                         </td>
-                        <td className="px-4 py-3 text-xs text-slate-600">
+                        <td className="px-4 py-3.5 text-xs text-cd-text-secondary">
                           {u.role === 'STAFF' ? (dept ?? 'Unassigned') : '—'}
                         </td>
-                        <td className="px-4 py-3">
+                        <td className="px-4 py-3.5">
                           <span
-                            className={`inline-flex rounded-full px-2.5 py-0.5 text-xs font-medium ${
+                            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-medium ${
                               u.is_active
-                                ? 'bg-emerald-50 text-emerald-700'
-                                : 'bg-slate-100 text-slate-600'
+                                ? 'border border-cd-success-border bg-cd-success-bg text-cd-success-text'
+                                : 'border border-cd-border bg-cd-surface-muted text-cd-text-secondary'
                             }`}
                           >
+                            <span
+                              className={`h-1.5 w-1.5 rounded-full ${
+                                u.is_active ? 'bg-cd-success-text' : 'bg-cd-text-muted'
+                              }`}
+                            />
                             {u.is_active ? 'Active' : 'Inactive'}
                           </span>
                         </td>
-                        <td className="px-5 py-3 text-right">
+                        <td className="px-5 py-3.5 text-right">
                           {isSelf ? (
-                            <span className="text-xs text-slate-400">Current user</span>
+                            <span className="text-xs text-cd-text-muted">Current user</span>
                           ) : (
                             <button
                               type="button"
                               disabled={busyUserId !== null}
                               onClick={() => void handleToggleStatus(u)}
-                              className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                              className="inline-flex h-8 items-center gap-1 rounded-lg border border-cd-border bg-cd-surface-elevated px-3 text-xs font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted disabled:opacity-50"
                             >
                               {busyUserId === u.id && (
                                 <Loader2 className="h-3 w-3 animate-spin" />

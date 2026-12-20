@@ -1,5 +1,152 @@
 @import "tailwindcss";
 
+/*
+ * CampusDesk Official Semantic Design Tokens
+ * Palette:
+ *   Warm Ivory   #EADCC8
+ *   Midnight     #0A0F14
+ *   Deep Teal    #0F3D3E
+ *   Ocean Teal   #2E6F73
+ *   Burnt Orange #C6601F
+ *   Soft Teal    #7FB3B8
+ */
+
+:root,
+[data-theme="light"] {
+  --cd-bg: #EADCC8;
+  --cd-surface: #F7F1E7;
+  --cd-surface-elevated: #FFFFFF;
+  --cd-surface-muted: #E0D0B9;
+
+  --cd-text: #0A0F14;
+  --cd-text-secondary: #223B3C;
+  --cd-text-muted: #4C6365;
+  --cd-text-inverse: #FAF5EE;
+
+  --cd-border: #CBBBA4;
+  --cd-border-subtle: #DDD0BC;
+
+  --cd-brand: #0F3D3E;
+  --cd-brand-soft: rgba(15, 61, 62, 0.1);
+  --cd-brand-text: #0F3D3E;
+
+  --cd-interactive: #2E6F73;
+  --cd-interactive-hover: #23585B;
+  --cd-interactive-soft: rgba(46, 111, 115, 0.12);
+
+  --cd-accent: #C6601F;
+  --cd-accent-hover: #A84F17;
+  --cd-accent-soft: rgba(198, 96, 31, 0.12);
+
+  --cd-highlight: #7FB3B8;
+  --cd-focus: #2E6F73;
+
+  --cd-success-bg: #E3F2EC;
+  --cd-success-text: #0F513B;
+  --cd-success-border: #A9D8C6;
+
+  --cd-warning-bg: #FAEBD8;
+  --cd-warning-text: #8A4010;
+  --cd-warning-border: #E5BC91;
+
+  --cd-danger-bg: #F9E4E0;
+  --cd-danger-text: #8E241B;
+  --cd-danger-border: #E5B0A8;
+
+  --cd-info-bg: #DFEFF0;
+  --cd-info-text: #1A4E52;
+  --cd-info-border: #9FC9CD;
+
+  --cd-shadow: 0 1px 2px rgba(10, 15, 20, 0.05), 0 4px 12px rgba(15, 61, 62, 0.04);
+  --cd-shadow-hover: 0 2px 6px rgba(10, 15, 20, 0.08), 0 8px 20px rgba(15, 61, 62, 0.08);
+  --cd-ease: cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+[data-theme="dark"] {
+  --cd-bg: #0A0F14;
+  --cd-surface: #0F3D3E;
+  --cd-surface-elevated: #144A4B;
+  --cd-surface-muted: #0B2A2B;
+
+  --cd-text: #EADCC8;
+  --cd-text-secondary: #D4E1E2;
+  --cd-text-muted: #7FB3B8;
+  --cd-text-inverse: #0A0F14;
+
+  --cd-border: #205B5D;
+  --cd-border-subtle: #18494A;
+
+  --cd-brand: #EADCC8;
+  --cd-brand-soft: rgba(127, 179, 184, 0.16);
+  --cd-brand-text: #EADCC8;
+
+  --cd-interactive: #7FB3B8;
+  --cd-interactive-hover: #9BC6CA;
+  --cd-interactive-soft: rgba(127, 179, 184, 0.18);
+
+  --cd-accent: #C6601F;
+  --cd-accent-hover: #DC712C;
+  --cd-accent-soft: rgba(198, 96, 31, 0.24);
+
+  --cd-highlight: #7FB3B8;
+  --cd-focus: #7FB3B8;
+
+  --cd-success-bg: rgba(46, 158, 120, 0.18);
+  --cd-success-text: #9CE6CA;
+  --cd-success-border: rgba(111, 207, 172, 0.35);
+
+  --cd-warning-bg: rgba(198, 96, 31, 0.22);
+  --cd-warning-text: #F7CBA6;
+  --cd-warning-border: rgba(232, 148, 86, 0.4);
+
+  --cd-danger-bg: rgba(204, 72, 58, 0.22);
+  --cd-danger-text: #F8BCB5;
+  --cd-danger-border: rgba(224, 114, 102, 0.4);
+
+  --cd-info-bg: rgba(46, 111, 115, 0.35);
+  --cd-info-text: #BEE0E3;
+  --cd-info-border: rgba(127, 179, 184, 0.4);
+
+  --cd-shadow: 0 2px 6px rgba(0, 0, 0, 0.32), 0 8px 20px rgba(0, 0, 0, 0.22);
+  --cd-shadow-hover: 0 4px 12px rgba(0, 0, 0, 0.42), 0 12px 28px rgba(0, 0, 0, 0.3);
+}
+
+@theme inline {
+  --color-cd-bg: var(--cd-bg);
+  --color-cd-surface: var(--cd-surface);
+  --color-cd-surface-elevated: var(--cd-surface-elevated);
+  --color-cd-surface-muted: var(--cd-surface-muted);
+  --color-cd-text: var(--cd-text);
+  --color-cd-text-secondary: var(--cd-text-secondary);
+  --color-cd-text-muted: var(--cd-text-muted);
+  --color-cd-text-inverse: var(--cd-text-inverse);
+  --color-cd-border: var(--cd-border);
+  --color-cd-border-subtle: var(--cd-border-subtle);
+  --color-cd-brand: var(--cd-brand);
+  --color-cd-brand-soft: var(--cd-brand-soft);
+  --color-cd-brand-text: var(--cd-brand-text);
+  --color-cd-interactive: var(--cd-interactive);
+  --color-cd-interactive-hover: var(--cd-interactive-hover);
+  --color-cd-interactive-soft: var(--cd-interactive-soft);
+  --color-cd-accent: var(--cd-accent);
+  --color-cd-accent-hover: var(--cd-accent-hover);
+  --color-cd-accent-soft: var(--cd-accent-soft);
+  --color-cd-highlight: var(--cd-highlight);
+  --color-cd-focus: var(--cd-focus);
+  --color-cd-success-bg: var(--cd-success-bg);
+  --color-cd-success-text: var(--cd-success-text);
+  --color-cd-success-border: var(--cd-success-border);
+  --color-cd-warning-bg: var(--cd-warning-bg);
+  --color-cd-warning-text: var(--cd-warning-text);
+  --color-cd-warning-border: var(--cd-warning-border);
+  --color-cd-danger-bg: var(--cd-danger-bg);
+  --color-cd-danger-text: var(--cd-danger-text);
+  --color-cd-danger-border: var(--cd-danger-border);
+  --color-cd-info-bg: var(--cd-info-bg);
+  --color-cd-info-text: var(--cd-info-text);
+  --color-cd-info-border: var(--cd-info-border);
+}
+
 @layer base {
   html,
   body,
@@ -8,7 +155,71 @@
   }
 
   body {
+    background-color: var(--cd-bg);
+    color: var(--cd-text);
     font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI",
       Roboto, "Helvetica Neue", Arial, sans-serif;
+    transition: background-color 180ms ease, color 180ms ease;
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--cd-focus);
+    outline-offset: 2px;
+  }
+}
+
+.cd-card {
+  background-color: var(--cd-surface);
+  border: 1px solid var(--cd-border);
+  box-shadow: var(--cd-shadow);
+}
+
+.cd-card-elevated {
+  background-color: var(--cd-surface-elevated);
+  border: 1px solid var(--cd-border);
+  box-shadow: var(--cd-shadow);
+}
+
+.cd-card-interactive {
+  transition: transform 180ms var(--cd-ease), box-shadow 180ms var(--cd-ease),
+    border-color 180ms var(--cd-ease), background-color 180ms var(--cd-ease);
+}
+
+.cd-card-interactive:hover {
+  transform: translateY(-1px);
+  box-shadow: var(--cd-shadow-hover);
+}
+
+@keyframes cd-page-fade {
+  from {
+    opacity: 0;
+    transform: translateY(4px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.cd-page-enter {
+  animation: cd-page-fade 220ms var(--cd-ease) both;
+}
+
+.cd-tabular {
+  font-variant-numeric: tabular-nums;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .cd-card-interactive:hover {
+    transform: none;
   }
 }

@@ -2,8 +2,9 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { useSearchParams } from 'react-router-dom'
 import {
   AlertCircle,
+  ArrowRight,
   BookOpen,
-  Bot,
+  GraduationCap,
   Loader2,
   MessageSquarePlus,
   RefreshCw,
@@ -137,7 +138,6 @@ export function AssistantPage() {
     }
   }, [])
 
-  // Initial load: conversations + optional department/category lookup for ticket draft labels
   useEffect(() => {
     let mounted = true
     void (async () => {
@@ -167,7 +167,6 @@ export function AssistantPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
-  // Load messages whenever active conversation changes
   useEffect(() => {
     if (!activeConversationId) {
       setMessages([])
@@ -177,12 +176,10 @@ export function AssistantPage() {
     void loadConversationDetails(activeConversationId)
   }, [activeConversationId, loadConversationDetails])
 
-  // Auto-scroll on new messages or processing state changes
   useEffect(() => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
   }, [messages.length, drafts.length, hasProcessingMessage])
 
-  // Poll while any user message is PENDING or PROCESSING (202 Accepted async workflow)
   useEffect(() => {
     if (!activeConversationId || !hasProcessingMessage || pollTimedOut) {
       if (!hasProcessingMessage) {
@@ -257,7 +254,6 @@ export function AssistantPage() {
         convId = conv.id
       }
 
-      // Backend returns 202 Accepted (message queued asynchronously — not the final AI reply)
       await chatService.sendMessage(convId, content)
       setInput('')
       await loadConversationDetails(convId, true)
@@ -310,15 +306,15 @@ export function AssistantPage() {
 
   return (
     <DashboardLayout>
-      <div className="flex h-[calc(100vh-8rem)] min-h-[520px] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-sm">
+      <div className="cd-card flex h-[calc(100vh-8rem)] min-h-[540px] overflow-hidden rounded-xl">
         {/* Conversation list sidebar */}
-        <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-200 bg-slate-50/70 md:flex">
-          <div className="border-b border-slate-200 p-3">
+        <aside className="hidden w-72 shrink-0 flex-col border-r border-cd-border bg-cd-surface-muted/45 md:flex">
+          <div className="border-b border-cd-border p-3.5">
             <button
               type="button"
               onClick={handleNewConversation}
               disabled={creatingConversation}
-              className="flex w-full items-center justify-center gap-2 rounded-lg bg-indigo-600 px-3 py-2 text-sm font-medium text-white transition-colors hover:bg-indigo-700 disabled:opacity-60"
+              className="flex h-9 w-full items-center justify-center gap-2 rounded-lg bg-cd-accent px-3 text-sm font-medium text-white transition-colors hover:bg-cd-accent-hover disabled:opacity-60"
             >
               {creatingConversation ? (
                 <Loader2 className="h-4 w-4 animate-spin" />
@@ -329,13 +325,13 @@ export function AssistantPage() {
             </button>
           </div>
 
-          <div className="flex-1 overflow-y-auto p-2">
+          <div className="flex-1 overflow-y-auto p-2.5">
             {loadingConversations ? (
-              <div className="flex items-center justify-center py-8 text-slate-400">
+              <div className="flex items-center justify-center py-8 text-cd-text-muted">
                 <Loader2 className="h-5 w-5 animate-spin" />
               </div>
             ) : conversations.length === 0 ? (
-              <p className="px-3 py-6 text-center text-xs text-slate-500">
+              <p className="px-3 py-6 text-center text-xs text-cd-text-muted">
                 No conversations yet. Start a chat to ask a campus question.
               </p>
             ) : (
@@ -347,16 +343,16 @@ export function AssistantPage() {
                       <button
                         type="button"
                         onClick={() => selectConversation(conv.id)}
-                        className={`w-full rounded-lg px-3 py-2.5 text-left transition-colors ${
+                        className={`w-full rounded-lg border px-3 py-2.5 text-left transition-colors ${
                           isActive
-                            ? 'bg-indigo-50 text-indigo-900 ring-1 ring-inset ring-indigo-200'
-                            : 'text-slate-700 hover:bg-slate-100'
+                            ? 'border-cd-interactive/40 border-l-2 border-l-cd-accent bg-cd-surface-elevated text-cd-text'
+                            : 'border-transparent text-cd-text-secondary hover:bg-cd-surface-muted'
                         }`}
                       >
                         <p className="truncate text-sm font-medium">
                           {conv.title || 'Helpdesk Chat'}
                         </p>
-                        <p className="mt-0.5 text-[11px] text-slate-500">
+                        <p className="mt-0.5 text-[11px] text-cd-text-muted">
                           {formatStatusLabel(conv.status)}
                         </p>
                       </button>
@@ -369,26 +365,26 @@ export function AssistantPage() {
         </aside>
 
         {/* Main chat panel */}
-        <section className="flex min-w-0 flex-1 flex-col">
+        <section className="flex min-w-0 flex-1 flex-col bg-cd-surface">
           {/* Header */}
-          <div className="flex items-center justify-between gap-2 border-b border-slate-200 px-4 py-3">
+          <div className="flex items-center justify-between gap-3 border-b border-cd-border bg-cd-surface-elevated/60 px-4 py-3.5 sm:px-6">
             <div className="min-w-0">
-              <h2 className="truncate text-sm font-semibold text-slate-900">
+              <h2 className="truncate text-sm font-semibold tracking-tight text-cd-text">
                 {activeConversation?.title || 'AI Helpdesk Assistant'}
               </h2>
-              <p className="text-xs text-slate-500">
+              <p className="mt-0.5 text-xs text-cd-text-muted">
                 {activeConversation
                   ? formatStatusLabel(activeConversation.status)
                   : 'Ask campus policy, library, hostel, or service questions'}
               </p>
             </div>
-            <div className="flex items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-1.5">
               <button
                 type="button"
                 onClick={handleNewConversation}
                 disabled={creatingConversation}
                 aria-label="New conversation"
-                className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50 md:hidden"
+                className="flex h-9 w-9 items-center justify-center rounded-lg border border-cd-border bg-cd-surface-elevated text-cd-text-secondary hover:bg-cd-surface-muted md:hidden"
               >
                 <MessageSquarePlus className="h-4 w-4" />
               </button>
@@ -397,7 +393,7 @@ export function AssistantPage() {
                   type="button"
                   onClick={handleManualRefresh}
                   aria-label="Refresh conversation"
-                  className="rounded-lg border border-slate-200 p-2 text-slate-600 hover:bg-slate-50"
+                  className="flex h-9 w-9 items-center justify-center rounded-lg border border-cd-border bg-cd-surface-elevated text-cd-text-secondary hover:bg-cd-surface-muted"
                   title="Refresh messages"
                 >
                   <RefreshCw className="h-4 w-4" />
@@ -408,7 +404,7 @@ export function AssistantPage() {
 
           {/* Mobile conversation switcher */}
           {conversations.length > 0 && (
-            <div className="border-b border-slate-200 bg-slate-50 px-4 py-2 md:hidden">
+            <div className="border-b border-cd-border bg-cd-surface-elevated px-4 py-2 md:hidden">
               <label htmlFor="mobile-conv-select" className="sr-only">
                 Select conversation
               </label>
@@ -416,7 +412,7 @@ export function AssistantPage() {
                 id="mobile-conv-select"
                 value={activeConversationId ?? ''}
                 onChange={(e) => selectConversation(e.target.value || null)}
-                className="w-full rounded-md border border-slate-300 bg-white px-2.5 py-1.5 text-sm text-slate-800"
+                className="h-9 w-full rounded-lg border border-cd-border bg-cd-surface px-2.5 text-sm text-cd-text"
               >
                 {conversations.map((c) => (
                   <option key={c.id} value={c.id}>
@@ -428,20 +424,22 @@ export function AssistantPage() {
           )}
 
           {/* Messages area */}
-          <div className="flex-1 overflow-y-auto px-4 py-5 sm:px-6">
+          <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
             {loadingMessages ? (
-              <div className="flex h-full items-center justify-center text-slate-400">
+              <div className="flex h-full items-center justify-center text-cd-text-muted">
                 <Loader2 className="h-6 w-6 animate-spin" />
               </div>
             ) : messages.length === 0 ? (
-              <div className="mx-auto flex h-full max-w-lg flex-col items-center justify-center text-center">
-                <div className="mb-4 flex h-12 w-12 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600">
-                  <Bot className="h-6 w-6" />
+              <div className="mx-auto flex h-full max-w-lg flex-col justify-center">
+                <div className="mb-3 flex items-center gap-2.5">
+                  <div className="flex h-9 w-9 items-center justify-center rounded-lg bg-[#0F3D3E] text-[#EADCC8] ring-1 ring-cd-border">
+                    <GraduationCap className="h-4 w-4" />
+                  </div>
+                  <h3 className="text-base font-semibold tracking-tight text-cd-text">
+                    How can CampusDesk help you today?
+                  </h3>
                 </div>
-                <h3 className="text-base font-semibold text-slate-900">
-                  How can CampusDesk help you today?
-                </h3>
-                <p className="mt-1.5 text-sm text-slate-600">
+                <p className="text-sm leading-relaxed text-cd-text-secondary">
                   Ask about approved campus policies, schedules, or services. Complex requests can be
                   turned into a support ticket with your confirmation.
                 </p>
@@ -452,15 +450,16 @@ export function AssistantPage() {
                       type="button"
                       onClick={() => void submitMessage(q)}
                       disabled={sending || isClosed}
-                      className="rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-left text-sm text-slate-700 transition-colors hover:border-indigo-200 hover:bg-indigo-50 hover:text-indigo-900 disabled:opacity-60"
+                      className="group flex items-center justify-between gap-3 rounded-lg border border-cd-border bg-cd-surface-elevated px-4 py-2.5 text-left text-sm text-cd-text-secondary transition-colors hover:border-cd-interactive hover:bg-cd-interactive-soft hover:text-cd-text disabled:opacity-60"
                     >
-                      {q}
+                      <span>{q}</span>
+                      <ArrowRight className="h-3.5 w-3.5 shrink-0 text-cd-text-muted transition-transform group-hover:translate-x-0.5 group-hover:text-cd-interactive" />
                     </button>
                   ))}
                 </div>
               </div>
             ) : (
-              <div className="space-y-4">
+              <div className="mx-auto max-w-3xl space-y-5">
                 {messages.map((msg) => {
                   const isUser = msg.sender_type === 'USER'
                   const isFailed = msg.processing_status === 'FAILED'
@@ -470,30 +469,40 @@ export function AssistantPage() {
                       className={`flex gap-3 ${isUser ? 'justify-end' : 'justify-start'}`}
                     >
                       {!isUser && (
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
-                          <Bot className="h-4 w-4" />
+                        <div className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cd-border bg-cd-brand-soft text-cd-interactive">
+                          <GraduationCap className="h-4 w-4" />
                         </div>
                       )}
-                      <div className={`max-w-[85%] sm:max-w-[75%] ${isUser ? 'order-1' : ''}`}>
+                      <div className="max-w-[88%] sm:max-w-[78%]">
                         <div
-                          className={`rounded-2xl px-4 py-2.5 text-sm leading-relaxed ${
+                          className={`mb-1 flex items-center gap-2 text-[11px] text-cd-text-muted ${
+                            isUser ? 'justify-end' : 'justify-start'
+                          }`}
+                        >
+                          <span className="font-medium text-cd-text-secondary">
+                            {isUser ? 'You' : 'CampusDesk Assistant'}
+                          </span>
+                          <span className="cd-tabular">{formatTime(msg.created_at)}</span>
+                        </div>
+
+                        <div
+                          className={`rounded-xl px-4 py-3 text-sm leading-relaxed ${
                             isUser
-                              ? 'bg-indigo-600 text-white'
-                              : 'border border-slate-200 bg-slate-50 text-slate-900'
+                              ? 'bg-cd-accent text-white'
+                              : 'border border-cd-border bg-cd-surface-elevated text-cd-text'
                           }`}
                         >
                           <p className="whitespace-pre-wrap">{msg.content}</p>
                         </div>
 
-                        {/* Citations when present */}
                         {!isUser && msg.source_references && msg.source_references.length > 0 && (
                           <div className="mt-2 flex flex-wrap gap-1.5">
                             {msg.source_references.map((ref, idx) => (
                               <span
                                 key={`${ref.chunk_id ?? ref.document_id ?? idx}`}
-                                className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2 py-0.5 text-[11px] text-slate-600"
+                                className="inline-flex items-center gap-1.5 rounded-md border border-cd-border bg-cd-surface-elevated px-2.5 py-1 text-[11px] font-medium text-cd-text-secondary"
                               >
-                                <BookOpen className="h-3 w-3 text-indigo-500" />
+                                <BookOpen className="h-3 w-3 text-cd-interactive" />
                                 {ref.title || 'Approved Document'}
                               </span>
                             ))}
@@ -503,7 +512,7 @@ export function AssistantPage() {
                         {isFailed && (
                           <div
                             role="alert"
-                            className="mt-1.5 flex items-center gap-1.5 text-xs text-red-700"
+                            className="mt-1.5 flex items-center gap-1.5 text-xs text-cd-danger-text"
                           >
                             <AlertCircle className="h-3.5 w-3.5 shrink-0" />
                             <span>
@@ -511,17 +520,9 @@ export function AssistantPage() {
                             </span>
                           </div>
                         )}
-
-                        <p
-                          className={`mt-1 text-[11px] text-slate-400 ${
-                            isUser ? 'text-right' : 'text-left'
-                          }`}
-                        >
-                          {formatTime(msg.created_at)}
-                        </p>
                       </div>
                       {isUser && (
-                        <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-slate-200 text-slate-700">
+                        <div className="mt-5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cd-border bg-cd-surface-muted text-cd-text-secondary">
                           <UserIcon className="h-4 w-4" />
                         </div>
                       )}
@@ -529,7 +530,6 @@ export function AssistantPage() {
                   )
                 })}
 
-                {/* Ticket drafts */}
                 {drafts.map((draft) => (
                   <TicketDraftCard
                     key={draft.id}
@@ -541,13 +541,12 @@ export function AssistantPage() {
                   />
                 ))}
 
-                {/* Async processing indicator */}
                 {hasProcessingMessage && !pollTimedOut && (
                   <div className="flex items-center gap-3">
-                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-indigo-100 text-indigo-700">
+                    <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-cd-border bg-cd-brand-soft text-cd-interactive">
                       <Loader2 className="h-4 w-4 animate-spin" />
                     </div>
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 px-4 py-2.5 text-sm text-slate-600">
+                    <div className="rounded-xl border border-cd-border bg-cd-surface-elevated px-4 py-2.5 text-sm text-cd-text-secondary">
                       Processing your request…
                     </div>
                   </div>
@@ -556,13 +555,13 @@ export function AssistantPage() {
                 {pollTimedOut && (
                   <div
                     role="status"
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-800"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cd-warning-border bg-cd-warning-bg px-3.5 py-2.5 text-xs text-cd-warning-text"
                   >
                     <span>Still waiting for the AI response. It may take a bit longer.</span>
                     <button
                       type="button"
                       onClick={handleManualRefresh}
-                      className="font-semibold underline hover:text-amber-900"
+                      className="font-semibold underline hover:text-cd-warning-text"
                     >
                       Refresh now
                     </button>
@@ -574,11 +573,10 @@ export function AssistantPage() {
             )}
           </div>
 
-          {/* Error banner with retry */}
           {error && (
             <div
               role="alert"
-              className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2 text-xs text-red-700 sm:mx-6"
+              className="mx-4 mb-2 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-cd-danger-border bg-cd-danger-bg px-3.5 py-2 text-xs text-cd-danger-text sm:mx-6"
             >
               <span className="flex items-center gap-1.5">
                 <AlertCircle className="h-3.5 w-3.5 shrink-0" />
@@ -588,7 +586,7 @@ export function AssistantPage() {
                 <button
                   type="button"
                   onClick={() => void submitMessage(lastFailedMessage)}
-                  className="font-semibold underline hover:text-red-900"
+                  className="font-semibold underline hover:text-cd-danger-text"
                 >
                   Retry
                 </button>
@@ -596,17 +594,18 @@ export function AssistantPage() {
             </div>
           )}
 
-          {/* Clarification banner */}
           {activeConversation?.status === 'AWAITING_CLARIFICATION' && !hasProcessingMessage && (
-            <div className="mx-4 mb-2 rounded-lg border border-indigo-200 bg-indigo-50 px-3.5 py-2 text-xs text-indigo-800 sm:mx-6">
+            <div className="mx-4 mb-2 rounded-lg border border-cd-interactive/40 bg-cd-interactive-soft px-3.5 py-2 text-xs text-cd-text sm:mx-6">
               The assistant needs a bit more detail to continue. Reply below to clarify your
               request.
             </div>
           )}
 
-          {/* Composer */}
-          <form onSubmit={handleSubmit} className="border-t border-slate-200 p-3 sm:px-6 sm:py-4">
-            <div className="flex items-end gap-2">
+          <form
+            onSubmit={handleSubmit}
+            className="border-t border-cd-border bg-cd-surface-elevated/50 p-3 sm:px-6 sm:py-4"
+          >
+            <div className="mx-auto flex max-w-3xl items-end gap-2">
               <label htmlFor="chat-input" className="sr-only">
                 Message CampusDesk AI Assistant
               </label>
@@ -624,13 +623,13 @@ export function AssistantPage() {
                       ? 'Waiting for the assistant response…'
                       : 'Ask a campus question… (Enter to send, Shift+Enter for new line)'
                 }
-                className="max-h-32 min-h-[42px] flex-1 resize-none rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 disabled:bg-slate-100"
+                className="max-h-32 min-h-[42px] flex-1 resize-none rounded-lg border border-cd-border bg-cd-surface-elevated px-3.5 py-2.5 text-sm text-cd-text placeholder:text-cd-text-muted/75 focus:border-cd-focus focus:outline-none focus:ring-2 focus:ring-cd-focus/25 disabled:bg-cd-surface-muted"
               />
               <button
                 type="submit"
                 disabled={sending || hasProcessingMessage || isClosed || !input.trim()}
                 aria-label="Send message"
-                className="flex h-[42px] items-center justify-center gap-1.5 rounded-lg bg-indigo-600 px-4 text-sm font-semibold text-white transition-colors hover:bg-indigo-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="flex h-[42px] items-center justify-center gap-1.5 rounded-lg bg-cd-accent px-4 text-sm font-semibold text-white transition-colors hover:bg-cd-accent-hover disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {sending ? (
                   <Loader2 className="h-4 w-4 animate-spin" />

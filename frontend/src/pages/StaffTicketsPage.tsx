@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { Link } from 'react-router-dom'
 import {
-  AlertCircle,
   CheckCircle2,
   Clock,
   Inbox,
@@ -12,6 +11,8 @@ import {
   UserCheck,
 } from 'lucide-react'
 import { DashboardLayout } from '../layouts/DashboardLayout'
+import { PageHeader } from '../components/ui/PageHeader'
+import { AlertBanner } from '../components/ui/AlertBanner'
 import {
   TicketPriorityBadge,
   TicketStatusBadge,
@@ -148,80 +149,69 @@ export function StaffTicketsPage() {
   return (
     <DashboardLayout>
       <div className="space-y-6">
-        <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
-          <div>
-            <h2 className="text-xl font-semibold text-slate-900">Department Ticket Queue</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Review, claim, and manage support tickets visible to your role and department.
+        <PageHeader
+          title="Department Ticket Queue"
+          description="Review, claim, and manage support tickets visible to your role and department."
+          actions={
+            <button
+              type="button"
+              onClick={() => void loadData(true)}
+              disabled={refreshing || loading}
+              className="inline-flex h-9 items-center gap-2 rounded-lg border border-cd-border bg-cd-surface-elevated px-3.5 text-sm font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted disabled:opacity-60"
+            >
+              <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
+              Refresh
+            </button>
+          }
+        />
+
+        {/* Existing 4 summary cards */}
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
+              <span>Visible Tickets</span>
+              <Inbox className="h-4 w-4 text-cd-text-muted" />
+            </div>
+            <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+              {counts.total}
             </p>
           </div>
-          <button
-            type="button"
-            onClick={() => void loadData(true)}
-            disabled={refreshing || loading}
-            className="inline-flex items-center gap-2 self-start rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 hover:bg-slate-50 disabled:opacity-60 sm:self-auto"
-          >
-            <RefreshCw className={`h-4 w-4 ${refreshing ? 'animate-spin' : ''}`} />
-            Refresh
-          </button>
-        </div>
-
-        {/* Summary cards */}
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-sm text-slate-600">
-              <span>Visible Tickets</span>
-              <Inbox className="h-4 w-4 text-slate-400" />
-            </div>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">{counts.total}</p>
-          </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-sm text-slate-600">
+          <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
               <span>Unassigned</span>
-              <Clock className="h-4 w-4 text-sky-500" />
+              <Clock className="h-4 w-4 text-cd-info-text" />
             </div>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">{counts.unassigned}</p>
+            <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+              {counts.unassigned}
+            </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-sm text-slate-600">
+          <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
               <span>Assigned to Me</span>
-              <UserCheck className="h-4 w-4 text-indigo-600" />
+              <UserCheck className="h-4 w-4 text-cd-interactive" />
             </div>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">{counts.mine}</p>
+            <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+              {counts.mine}
+            </p>
           </div>
-          <div className="rounded-xl border border-slate-200 bg-white p-4">
-            <div className="flex items-center justify-between text-sm text-slate-600">
+          <div className="cd-card-interactive rounded-xl border border-cd-border bg-cd-surface p-5">
+            <div className="flex items-center justify-between text-xs font-medium text-cd-text-muted">
               <span>In Progress</span>
-              <CheckCircle2 className="h-4 w-4 text-violet-600" />
+              <CheckCircle2 className="h-4 w-4 text-cd-interactive" />
             </div>
-            <p className="mt-2 text-2xl font-semibold text-slate-900">{counts.inProgress}</p>
+            <p className="cd-tabular mt-2 text-2xl font-semibold tracking-tight text-cd-text">
+              {counts.inProgress}
+            </p>
           </div>
         </div>
 
-        {notice && (
-          <div
-            role="status"
-            className="flex items-center gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-sm text-emerald-800"
-          >
-            <CheckCircle2 className="h-4 w-4 shrink-0" />
-            <span>{notice}</span>
-          </div>
-        )}
+        {notice && <AlertBanner variant="success" message={notice} />}
+        {error && <AlertBanner variant="error" message={error} />}
 
-        {error && (
-          <div
-            role="alert"
-            className="flex items-center gap-2 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm text-red-700"
-          >
-            <AlertCircle className="h-4 w-4 shrink-0" />
-            <span>{error}</span>
-          </div>
-        )}
-
-        {/* Filter bar */}
-        <div className="rounded-xl border border-slate-200 bg-white">
-          <div className="flex flex-col gap-3 border-b border-slate-200 p-4 lg:flex-row lg:items-center lg:justify-between">
-            <div className="flex flex-wrap gap-1.5">
+        {/* Filter bar + Dense Queue Table */}
+        <div className="cd-card overflow-hidden rounded-xl">
+          <div className="flex flex-col gap-3 border-b border-cd-border bg-cd-surface-elevated/50 p-4 xl:flex-row xl:items-center xl:justify-between">
+            <div className="inline-flex shrink-0 flex-nowrap gap-1 self-start rounded-lg border border-cd-border-subtle bg-cd-surface-muted/60 p-1">
               {(
                 [
                   { id: 'ALL', label: `All (${counts.total})` },
@@ -233,10 +223,10 @@ export function StaffTicketsPage() {
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`rounded-lg px-3 py-1.5 text-xs font-medium transition-colors ${
+                  className={`cd-tabular whitespace-nowrap rounded-md px-3 py-1.5 text-xs font-medium transition-colors ${
                     tab === item.id
-                      ? 'bg-indigo-600 text-white'
-                      : 'bg-slate-100 text-slate-700 hover:bg-slate-200'
+                      ? 'bg-cd-accent text-white shadow-xs'
+                      : 'text-cd-text-secondary hover:text-cd-text'
                   }`}
                 >
                   {item.label}
@@ -244,16 +234,16 @@ export function StaffTicketsPage() {
               ))}
             </div>
 
-            <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="relative min-w-[200px] flex-1 sm:flex-initial">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-cd-text-muted" />
                 <input
                   type="search"
                   value={search}
                   onChange={(e) => setSearch(e.target.value)}
                   placeholder="Search number, title, category…"
                   aria-label="Search tickets"
-                  className="w-full rounded-lg border border-slate-300 bg-white py-1.5 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-indigo-600 focus:outline-none focus:ring-2 focus:ring-indigo-600/20 sm:w-64"
+                  className="h-9 w-full rounded-lg border border-cd-border bg-cd-surface-elevated pl-9 pr-3 text-sm text-cd-text placeholder:text-cd-text-muted/75 focus:border-cd-focus focus:outline-none focus:ring-2 focus:ring-cd-focus/25 sm:w-52"
                 />
               </div>
 
@@ -261,7 +251,7 @@ export function StaffTicketsPage() {
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as 'ALL' | TicketStatus)}
                 aria-label="Filter by status"
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                className="h-9 rounded-lg border border-cd-border bg-cd-surface-elevated px-2.5 text-xs font-medium text-cd-text-secondary focus:border-cd-focus focus:outline-none"
               >
                 {STATUS_FILTERS.map((s) => (
                   <option key={s} value={s}>
@@ -274,7 +264,7 @@ export function StaffTicketsPage() {
                 value={priorityFilter}
                 onChange={(e) => setPriorityFilter(e.target.value as 'ALL' | TicketPriority)}
                 aria-label="Filter by priority"
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                className="h-9 rounded-lg border border-cd-border bg-cd-surface-elevated px-2.5 text-xs font-medium text-cd-text-secondary focus:border-cd-focus focus:outline-none"
               >
                 {PRIORITY_FILTERS.map((p) => (
                   <option key={p} value={p}>
@@ -288,7 +278,7 @@ export function StaffTicketsPage() {
                   value={departmentFilter}
                   onChange={(e) => setDepartmentFilter(e.target.value)}
                   aria-label="Filter by department"
-                  className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                  className="h-9 rounded-lg border border-cd-border bg-cd-surface-elevated px-2.5 text-xs font-medium text-cd-text-secondary focus:border-cd-focus focus:outline-none"
                 >
                   <option value="ALL">All departments</option>
                   {departments.map((d) => (
@@ -304,65 +294,66 @@ export function StaffTicketsPage() {
                 value={fromDate}
                 onChange={(e) => setFromDate(e.target.value)}
                 aria-label="Filter from date"
-                className="rounded-lg border border-slate-300 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-700"
+                className="h-9 rounded-lg border border-cd-border bg-cd-surface-elevated px-2.5 text-xs font-medium text-cd-text-secondary focus:border-cd-focus focus:outline-none"
               />
             </div>
           </div>
 
-          {/* Queue table */}
           {loading ? (
-            <div className="flex items-center justify-center py-16 text-slate-400">
+            <div className="flex items-center justify-center py-16 text-cd-text-muted">
               <Loader2 className="h-6 w-6 animate-spin" />
             </div>
           ) : filteredTickets.length === 0 ? (
             <div className="px-6 py-14 text-center">
-              <Inbox className="mx-auto h-8 w-8 text-slate-300" />
-              <p className="mt-3 text-sm font-medium text-slate-700">No tickets match your view</p>
-              <p className="mt-1 text-xs text-slate-500">
+              <Inbox className="mx-auto h-8 w-8 text-cd-border" />
+              <p className="mt-3 text-sm font-medium text-cd-text-secondary">
+                No tickets match your view
+              </p>
+              <p className="mt-1 text-xs text-cd-text-muted">
                 Try adjusting your filters or refresh the queue.
               </p>
             </div>
           ) : (
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[760px] divide-y divide-slate-200 text-left text-sm">
-                <thead className="bg-slate-50 text-xs font-medium uppercase tracking-wide text-slate-500">
+              <table className="w-full min-w-[780px] divide-y divide-cd-border text-left text-sm">
+                <thead className="bg-cd-surface-elevated text-[11px] font-semibold uppercase tracking-wider text-cd-text-muted">
                   <tr>
-                    <th className="px-4 py-3">Ticket</th>
+                    <th className="px-5 py-3">Ticket</th>
                     <th className="px-4 py-3">Category</th>
                     <th className="px-4 py-3">Priority</th>
                     <th className="px-4 py-3">Status</th>
                     <th className="px-4 py-3">Created</th>
-                    <th className="px-4 py-3 text-right">Action</th>
+                    <th className="px-5 py-3 text-right">Action</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-slate-100 bg-white">
+                <tbody className="divide-y divide-cd-border-subtle bg-cd-surface">
                   {filteredTickets.map((t) => {
                     const canClaim =
                       user?.role === 'STAFF' && t.status === 'OPEN' && !t.assigned_staff_id
                     return (
-                      <tr key={t.id} className="hover:bg-slate-50/70">
-                        <td className="px-4 py-3.5">
+                      <tr key={t.id} className="transition-colors hover:bg-cd-surface-muted/45">
+                        <td className="px-5 py-3.5">
                           <Link
                             to={`/tickets/${t.id}`}
-                            className="font-medium text-slate-900 hover:text-indigo-700"
+                            className="font-medium text-cd-text hover:text-cd-interactive"
                           >
                             {t.title}
                           </Link>
-                          <div className="mt-0.5 flex items-center gap-2 text-xs text-slate-500">
-                            <span>{t.ticket_number}</span>
+                          <div className="mt-0.5 flex items-center gap-2 text-xs text-cd-text-muted">
+                            <span className="cd-tabular font-mono">{t.ticket_number}</span>
                             {t.is_sensitive && (
-                              <span className="inline-flex items-center gap-1 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium text-amber-800">
+                              <span className="inline-flex items-center gap-1 rounded bg-cd-warning-bg px-1.5 py-0.5 text-[10px] font-medium text-cd-warning-text">
                                 <ShieldAlert className="h-3 w-3" />
                                 Confidential
                               </span>
                             )}
                           </div>
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-600">
-                          <p className="font-medium text-slate-700">
+                        <td className="px-4 py-3.5 text-xs">
+                          <p className="font-medium text-cd-text-secondary">
                             {catById.get(t.category_id) ?? 'Category'}
                           </p>
-                          <p className="text-slate-400">
+                          <p className="text-cd-text-muted">
                             {deptById.get(t.department_id) ?? 'Department'}
                           </p>
                         </td>
@@ -372,21 +363,21 @@ export function StaffTicketsPage() {
                         <td className="px-4 py-3.5">
                           <TicketStatusBadge status={t.status} />
                         </td>
-                        <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                        <td className="cd-tabular px-4 py-3.5 text-xs text-cd-text-muted whitespace-nowrap">
                           {new Date(t.created_at).toLocaleDateString(undefined, {
                             year: 'numeric',
                             month: 'short',
                             day: 'numeric',
                           })}
                         </td>
-                        <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                        <td className="px-5 py-3.5 text-right whitespace-nowrap">
                           <div className="inline-flex items-center gap-2">
                             {canClaim && (
                               <button
                                 type="button"
                                 disabled={claimingId !== null}
                                 onClick={() => void handleClaim(t)}
-                                className="inline-flex items-center gap-1 rounded-lg bg-indigo-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-indigo-700 disabled:opacity-60"
+                                className="inline-flex h-8 items-center gap-1 rounded-lg bg-cd-accent px-3 text-xs font-semibold text-white transition-colors hover:bg-cd-accent-hover disabled:opacity-60"
                               >
                                 {claimingId === t.id && (
                                   <Loader2 className="h-3 w-3 animate-spin" />
@@ -396,7 +387,7 @@ export function StaffTicketsPage() {
                             )}
                             <Link
                               to={`/tickets/${t.id}`}
-                              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 hover:bg-slate-50"
+                              className="inline-flex h-8 items-center rounded-lg border border-cd-border bg-cd-surface-elevated px-3 text-xs font-medium text-cd-text-secondary transition-colors hover:bg-cd-surface-muted"
                             >
                               Open
                             </Link>
