@@ -103,4 +103,7 @@ def search_knowledge(
         query=payload.query,
         top_k=payload.top_k,
         min_similarity=payload.min_similarity,
+        conversation_id=payload.conversation_id,
+        message_id=payload.message_id,
+        event_id=payload.event_id,
     )

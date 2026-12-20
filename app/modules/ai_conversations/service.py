@@ -10,6 +10,7 @@ from app.core.config import get_settings
 from app.core.exceptions import AppException, ConflictError, ForbiddenError, NotFoundError, ValidationError
 from app.core.n8n_client import N8nWebhookDispatcher, WorkflowDispatcher
 from app.core.outbox.models import OutboxEvent, OutboxStatus
+from app.core.security import verify_retrieval_receipt
 from app.modules.ai_conversations.models import (
     AIConversation,
     AIMessage,
@@ -21,6 +22,8 @@ from app.modules.ai_conversations.models import (
 )
 from app.modules.ai_conversations.repository import ConversationRepository
 from app.modules.ai_conversations.schemas import (
+    Agent1ResultPersistRequest,
+    Agent1ResultPersistResponse,
     AICallbackRequest,
     ConfirmTicketDraftRequest,
     ContextMessageItem,
@@ -35,6 +38,12 @@ from app.modules.ai_conversations.schemas import (
 from app.modules.auth.models import User
 from app.modules.auth.repository import UserRepository
 from app.modules.departments.service import DepartmentService
+from app.modules.knowledge.models import DocumentApprovalStatus
+
+_SAFE_CONFIDENTIAL_FALLBACK_REPLY = (
+    "Your request involves sensitive matters and requires confidential handling. "
+    "Please contact the designated confidential grievance office or campus administrator directly for assistance."
+)
 
 
 logger = logging.getLogger(__name__)
@@ -222,6 +231,35 @@ class ConversationService:
             processing_status=renewed.processing_status,
         )
 
+    def persist_agent1_result(
+        self,
+        *,
+        conversation_id: str,
+        message_id: str,
+        payload: Agent1ResultPersistRequest,
+    ) -> Agent1ResultPersistResponse:
+        _, persisted_is_sensitive, already_persisted = self.repo.persist_agent1_result(
+            conversation_id=conversation_id,
+            message_id=message_id,
+            event_id=payload.event_id,
+            workflow_execution_id=payload.workflow_execution_id,
+            lease_token=payload.lease_token,
+            is_sensitive=payload.is_sensitive,
+            primary_request_type=payload.primary_request_type,
+            intent=payload.intent,
+            intent_confidence=payload.intent_confidence,
+            multiple_requests_detected=payload.multiple_requests_detected,
+            needs_clarification=payload.needs_clarification,
+        )
+        return Agent1ResultPersistResponse(
+            message_id=message_id,
+            conversation_id=conversation_id,
+            event_id=payload.event_id,
+            workflow_execution_id=payload.workflow_execution_id,
+            persisted_is_sensitive=persisted_is_sensitive,
+            already_persisted=already_persisted,
+        )
+
     def handle_n8n_callback(self, conversation_id: str, callback: AICallbackRequest) -> AIMessage:
         conv = self.repo.get_conversation(conversation_id)
         if not conv:
@@ -336,35 +374,133 @@ class ConversationService:
             return self.repo.get_message(user_msg.id) or user_msg
 
         # COMPLETED callback: prepare assistant message & optional draft, then commit atomically
-        source_refs = (
-            [ref.model_dump() for ref in callback.source_references]
-            if callback.source_references
-            else None
+        source_refs = self._validate_and_enrich_citations(
+            user_msg=user_msg,
+            callback=callback,
+            require_lease=require_lease,
+            now=now,
         )
+
+        persisted_agent1_is_sensitive = bool(
+            (user_msg.analysis_metadata or {}).get("agent1_result", {}).get("is_sensitive", False)
+        )
+        effective_is_sensitive = persisted_agent1_is_sensitive or bool(callback.is_sensitive)
+
+        effective_reply = callback.assistant_reply or ""
+        effective_requires_human_intervention = (
+            False if callback.needs_clarification else callback.requires_human_intervention
+        )
+        effective_answer_status = callback.answer_status
+        confidential_routing_error: str | None = None
+
+        draft: TicketDraft | None = None
+        if not callback.needs_clarification and callback.requires_human_intervention:
+            if effective_is_sensitive:
+                category, department, routing_error = self._resolve_confidential_escalation(
+                    callback.recommended_category_code,
+                    callback.recommended_department_code,
+                )
+                if routing_error is not None or category is None or department is None:
+                    draft = None
+                    effective_requires_human_intervention = False
+                    effective_answer_status = "CONFIDENTIAL_ROUTE_UNAVAILABLE"
+                    confidential_routing_error = routing_error or "INVALID_OR_INACTIVE_CONFIDENTIAL_ROUTE"
+                    effective_reply = _SAFE_CONFIDENTIAL_FALLBACK_REPLY
+                else:
+                    draft = TicketDraft(
+                        conversation_id=conv.id,
+                        source_message_id=user_msg.id,
+                        user_id=conv.user_id,
+                        proposed_title=(callback.proposed_title or user_msg.content[:120]).strip(),
+                        proposed_description=(callback.proposed_description or user_msg.content).strip(),
+                        recommended_category_id=category.id,
+                        recommended_department_id=department.id,
+                        is_sensitive=True,
+                        status=TicketDraftStatus.PENDING_CONFIRMATION,
+                    )
+            else:
+                category, department = self.departments.resolve_by_codes(
+                    callback.recommended_category_code,
+                    callback.recommended_department_code,
+                )
+                if category and category.requires_confidential_handling:
+                    effective_is_sensitive = True
+                    _, _, routing_error = self._resolve_confidential_escalation(
+                        category.code,
+                        department.code if department else callback.recommended_department_code,
+                    )
+                    if routing_error is not None:
+                        draft = None
+                        effective_requires_human_intervention = False
+                        effective_answer_status = "CONFIDENTIAL_ROUTE_UNAVAILABLE"
+                        confidential_routing_error = routing_error
+                        effective_reply = _SAFE_CONFIDENTIAL_FALLBACK_REPLY
+                    else:
+                        draft = TicketDraft(
+                            conversation_id=conv.id,
+                            source_message_id=user_msg.id,
+                            user_id=conv.user_id,
+                            proposed_title=(callback.proposed_title or user_msg.content[:120]).strip(),
+                            proposed_description=(callback.proposed_description or user_msg.content).strip(),
+                            recommended_category_id=category.id if category else None,
+                            recommended_department_id=department.id if department else None,
+                            is_sensitive=True,
+                            status=TicketDraftStatus.PENDING_CONFIRMATION,
+                        )
+                else:
+                    draft = TicketDraft(
+                        conversation_id=conv.id,
+                        source_message_id=user_msg.id,
+                        user_id=conv.user_id,
+                        proposed_title=(callback.proposed_title or user_msg.content[:120]).strip(),
+                        proposed_description=(callback.proposed_description or user_msg.content).strip(),
+                        recommended_category_id=category.id if category else None,
+                        recommended_department_id=department.id if department else None,
+                        is_sensitive=False,
+                        status=TicketDraftStatus.PENDING_CONFIRMATION,
+                    )
+
+        analysis_meta: dict[str, object] = {
+            "intent": callback.intent,
+            "primary_request_type": callback.primary_request_type,
+            "intent_confidence": callback.intent_confidence,
+            "extracted_fields": callback.extracted_fields,
+            "multiple_requests_detected": callback.multiple_requests_detected,
+            "needs_clarification": callback.needs_clarification,
+            "clarification_questions": callback.clarification_questions or [],
+            "requires_human_intervention": effective_requires_human_intervention,
+            "is_sensitive": effective_is_sensitive,
+            "agent1_is_sensitive": persisted_agent1_is_sensitive,
+            "recommended_category_code": callback.recommended_category_code,
+            "recommended_department_code": callback.recommended_department_code,
+            "missing_information": callback.missing_information or [],
+        }
+        if effective_answer_status is not None:
+            analysis_meta["answer_status"] = effective_answer_status
+        if callback.can_answer is not None:
+            analysis_meta["can_answer"] = callback.can_answer
+        if callback.evidence_sufficiency is not None:
+            analysis_meta["evidence_sufficiency"] = callback.evidence_sufficiency
+        if callback.evidence_confidence is not None:
+            analysis_meta["evidence_confidence"] = callback.evidence_confidence
+        if callback.evidence_conflict_detected:
+            analysis_meta["evidence_conflict_detected"] = True
+        if callback.conflicting_document_ids:
+            analysis_meta["conflicting_document_ids"] = callback.conflicting_document_ids
+        if callback.proposed_priority is not None:
+            analysis_meta["proposed_priority"] = callback.proposed_priority
+        if confidential_routing_error is not None:
+            analysis_meta["confidential_routing_error"] = confidential_routing_error
+
         assistant_msg = AIMessage(
             conversation_id=conv.id,
             sender_type=MessageSenderType.ASSISTANT,
-            content=callback.assistant_reply or "",
+            content=effective_reply,
             processing_status=ProcessingStatus.COMPLETED,
             workflow_execution_id=callback.workflow_execution_id,
             parent_message_id=user_msg.id,
             source_references=source_refs,
-            analysis_metadata={
-                "intent": callback.intent,
-                "primary_request_type": callback.primary_request_type,
-                "intent_confidence": callback.intent_confidence,
-                "extracted_fields": callback.extracted_fields,
-                "multiple_requests_detected": callback.multiple_requests_detected,
-                "needs_clarification": callback.needs_clarification,
-                "clarification_questions": callback.clarification_questions or [],
-                "requires_human_intervention": (
-                    False if callback.needs_clarification else callback.requires_human_intervention
-                ),
-                "is_sensitive": callback.is_sensitive,
-                "recommended_category_code": callback.recommended_category_code,
-                "recommended_department_code": callback.recommended_department_code,
-                "missing_information": callback.missing_information or [],
-            },
+            analysis_metadata=analysis_meta,
         )
 
         target_conv_status = (
@@ -372,24 +508,6 @@ class ConversationService:
             if callback.needs_clarification
             else ConversationStatus.ACTIVE
         )
-
-        draft: TicketDraft | None = None
-        if not callback.needs_clarification and callback.requires_human_intervention:
-            category, department = self.departments.resolve_by_codes(
-                callback.recommended_category_code,
-                callback.recommended_department_code,
-            )
-            draft = TicketDraft(
-                conversation_id=conv.id,
-                source_message_id=user_msg.id,
-                user_id=conv.user_id,
-                proposed_title=(callback.proposed_title or user_msg.content[:120]).strip(),
-                proposed_description=(callback.proposed_description or user_msg.content).strip(),
-                recommended_category_id=category.id if category else None,
-                recommended_department_id=department.id if department else None,
-                is_sensitive=callback.is_sensitive or (category.requires_confidential_handling if category else False),
-                status=TicketDraftStatus.PENDING_CONFIRMATION,
-            )
 
         won, saved_assistant = self.repo.finalize_completed_callback(
             conversation_id=conv.id,
@@ -415,6 +533,166 @@ class ConversationService:
         if require_lease and refreshed:
             self._raise_fencing_conflict(refreshed, callback, now=now)
         raise ConflictError("Message was finalized concurrently with a non-COMPLETED status")
+
+    def _validate_and_enrich_citations(
+        self,
+        *,
+        user_msg: AIMessage,
+        callback: AICallbackRequest,
+        require_lease: bool,
+        now: datetime,
+    ) -> list[dict] | None:
+        if not callback.source_references:
+            return None
+        if not require_lease:
+            # Legacy pre-migration messages (requires_claim_lease=False) without receipt/chunk_id
+            # keep compatibility, but any receipt or chunk_id still enforces full provenance.
+            if callback.retrieval_receipt is None and all(
+                ref.chunk_id is None for ref in callback.source_references
+            ):
+                return [
+                    {
+                        "document_id": ref.document_id,
+                        "title": ref.title,
+                        "chunk_index": ref.chunk_index,
+                        "excerpt": ref.excerpt,
+                    }
+                    for ref in callback.source_references
+                ]
+
+        if not callback.retrieval_receipt:
+            raise AppException(
+                "retrieval_receipt is required when source_references are provided",
+                status_code=422,
+                code="RETRIEVAL_RECEIPT_REQUIRED",
+            )
+
+        settings = get_settings()
+        try:
+            receipt = verify_retrieval_receipt(
+                callback.retrieval_receipt,
+                settings.n8n_webhook_secret,
+                now=now,
+            )
+        except ValueError as exc:
+            raise AppException(
+                str(exc),
+                status_code=422,
+                code="INVALID_RETRIEVAL_RECEIPT",
+            ) from exc
+
+        if receipt.get("message_id") != user_msg.id or receipt.get("event_id") != callback.event_id:
+            raise AppException(
+                "Retrieval receipt does not match target message or event",
+                status_code=422,
+                code="RETRIEVAL_RECEIPT_MISMATCH",
+            )
+        receipt_conv_id = receipt.get("conversation_id")
+        if receipt_conv_id is not None and receipt_conv_id != user_msg.conversation_id:
+            raise AppException(
+                "Retrieval receipt does not match target conversation",
+                status_code=422,
+                code="RETRIEVAL_RECEIPT_MISMATCH",
+            )
+
+        receipt_hits: dict[tuple[str, str], dict] = {}
+        for item in receipt.get("hits") or []:
+            if isinstance(item, dict) and item.get("chunk_id") and item.get("document_id"):
+                receipt_hits[(str(item["chunk_id"]), str(item["document_id"]))] = item
+
+        chunk_ids: list[str] = []
+        for ref in callback.source_references:
+            if not ref.chunk_id:
+                raise AppException(
+                    "chunk_id is required for verified citations",
+                    status_code=422,
+                    code="UNVERIFIED_CITATION",
+                )
+            chunk_ids.append(ref.chunk_id)
+
+        db_chunks = self.repo.get_chunks_with_documents(chunk_ids)
+        enriched: list[dict] = []
+        for ref in callback.source_references:
+            assert ref.chunk_id is not None
+            hit = receipt_hits.get((ref.chunk_id, ref.document_id))
+            if hit is None:
+                raise AppException(
+                    "Cited chunk/document was not present in the retrieval receipt",
+                    status_code=422,
+                    code="UNVERIFIED_CITATION",
+                )
+            chunk_doc = db_chunks.get(ref.chunk_id)
+            if chunk_doc is None:
+                raise AppException(
+                    "Cited chunk does not exist",
+                    status_code=422,
+                    code="UNAPPROVED_OR_MISSING_CITATION",
+                )
+            chunk, doc = chunk_doc
+            if chunk.document_id != ref.document_id:
+                raise AppException(
+                    "Cited chunk does not belong to the specified document",
+                    status_code=422,
+                    code="CHUNK_DOCUMENT_MISMATCH",
+                )
+            if doc.approval_status != DocumentApprovalStatus.APPROVED:
+                raise AppException(
+                    "Cited document is not approved",
+                    status_code=422,
+                    code="UNAPPROVED_OR_MISSING_CITATION",
+                )
+            clean_excerpt: str | None = None
+            if ref.excerpt is not None and ref.excerpt.strip():
+                norm_excerpt = " ".join(ref.excerpt.split())
+                norm_content = " ".join(chunk.content.split())
+                if norm_excerpt not in norm_content:
+                    raise AppException(
+                        "Cited excerpt does not match chunk content",
+                        status_code=422,
+                        code="FABRICATED_EXCERPT",
+                    )
+                clean_excerpt = ref.excerpt.strip()
+
+            enriched.append(
+                {
+                    "chunk_id": chunk.id,
+                    "document_id": doc.id,
+                    "title": hit.get("document_title", doc.title),
+                    "chunk_index": hit.get("chunk_index", chunk.chunk_index),
+                    "source_uri": hit.get("source_uri", doc.source_uri),
+                    "version": hit.get("version", doc.version),
+                    "similarity_score": hit.get("similarity_score"),
+                    "excerpt": clean_excerpt,
+                }
+            )
+        return enriched
+
+    def _resolve_confidential_escalation(
+        self,
+        category_code: str | None,
+        department_code: str | None,
+    ) -> tuple[object | None, object | None, str | None]:
+        if not category_code or not category_code.strip():
+            return None, None, "MISSING_CONFIDENTIAL_CATEGORY"
+
+        category = self.departments.categories.get_by_code(category_code.strip().upper())
+        if not category or not category.is_active:
+            return None, None, "INACTIVE_OR_MISSING_CONFIDENTIAL_CATEGORY"
+        if not category.requires_confidential_handling:
+            return None, None, "NON_CONFIDENTIAL_CATEGORY"
+
+        department = self.departments.departments.get_by_id(category.department_id)
+        if not department or not department.is_active:
+            return None, None, "INACTIVE_OR_MISSING_CONFIDENTIAL_DEPARTMENT"
+        if not department.is_confidential_handler:
+            return None, None, "NON_CONFIDENTIAL_DEPARTMENT"
+
+        if department_code and department_code.strip():
+            requested_dept = self.departments.departments.get_by_code(department_code.strip().upper())
+            if not requested_dept or requested_dept.id != department.id:
+                return None, None, "CONFIDENTIAL_CATEGORY_DEPARTMENT_MISMATCH"
+
+        return category, department, None
 
     @staticmethod
     def _assert_lease_matches_for_idempotent_replay(

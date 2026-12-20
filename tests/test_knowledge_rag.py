@@ -378,8 +378,11 @@ def test_postgres_pgvector_768_schema_and_live_cosine_search() -> None:
             assert hnsw == "ix_document_chunks_embedding_hnsw"
 
             with Session(bind=conn) as pg_db:
+                from uuid import uuid4
+
+                run_id = uuid4().hex[:12]
                 uploader = User(
-                    email="pg_rag_test@campus.edu",
+                    email=f"pg_rag_test_{run_id}@campus.edu",
                     full_name="PG RAG Tester",
                     password_hash="scrypt$test",
                     role=UserRole.ADMIN,
@@ -389,18 +392,18 @@ def test_postgres_pgvector_768_schema_and_live_cosine_search() -> None:
                 pg_db.flush()
 
                 doc_app = KnowledgeDocument(
-                    title="PG Approved",
+                    title=f"PG Approved {run_id}",
                     document_type="POLICY",
-                    source_uri="s3://pg_app.pdf",
+                    source_uri=f"s3://pg_app_{run_id}.pdf",
                     version=1,
                     approval_status=DocumentApprovalStatus.APPROVED,
                     ingestion_status=IngestionStatus.INDEXED,
                     uploaded_by=uploader.id,
                 )
                 doc_draft = KnowledgeDocument(
-                    title="PG Draft",
+                    title=f"PG Draft {run_id}",
                     document_type="POLICY",
-                    source_uri="s3://pg_draft.pdf",
+                    source_uri=f"s3://pg_draft_{run_id}.pdf",
                     version=1,
                     approval_status=DocumentApprovalStatus.DRAFT,
                     ingestion_status=IngestionStatus.NOT_STARTED,
@@ -430,10 +433,13 @@ def test_postgres_pgvector_768_schema_and_live_cosine_search() -> None:
                 pg_db.add_all([c1, c2, c3])
                 pg_db.flush()
 
-                hits = KnowledgeRepository(pg_db).search_similar_chunks(_vec768(1.0, 0.0), top_k=5)
-                assert len(hits) == 2
-                assert hits[0][0].id == c1.id
-                assert hits[0][2] > hits[1][2]
+                owned_doc_ids = {doc_app.id, doc_draft.id}
+                hits = KnowledgeRepository(pg_db).search_similar_chunks(_vec768(1.0, 0.0), top_k=100)
+                owned_hits = [h for h in hits if h[1].id in owned_doc_ids]
+                assert len(owned_hits) == 2
+                assert [h[0].id for h in owned_hits] == [c1.id, c2.id]
+                assert all(h[0].id != c3.id for h in owned_hits)
+                assert owned_hits[0][2] > owned_hits[1][2]
         finally:
             trans.rollback()
 

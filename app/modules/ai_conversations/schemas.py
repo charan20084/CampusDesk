@@ -127,10 +127,66 @@ class MessageQueuedResponse(BaseModel):
 
 
 class SourceReference(BaseModel):
-    document_id: str
-    title: str | None = None
-    chunk_index: int | None = None
-    excerpt: str | None = None
+    chunk_id: str | None = Field(default=None, min_length=1, max_length=36)
+    document_id: str = Field(..., min_length=1, max_length=36)
+    title: str | None = Field(default=None, max_length=255)
+    chunk_index: int | None = Field(default=None, ge=0)
+    source_uri: str | None = Field(default=None, max_length=500)
+    version: int | None = Field(default=None, ge=1)
+    similarity_score: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    excerpt: str | None = Field(default=None, max_length=2000)
+
+
+ALLOWED_ANSWER_STATUS_CODES = frozenset(
+    {
+        "ANSWERED",
+        "INSUFFICIENT_EVIDENCE",
+        "CONFLICTING_EVIDENCE",
+        "ESCALATE_TO_TICKET",
+        "CONFIDENTIAL_ROUTE_UNAVAILABLE",
+    }
+)
+
+
+class Agent1ResultPersistRequest(BaseModel):
+    event_id: str = Field(..., min_length=1, max_length=36)
+    workflow_execution_id: str = Field(..., min_length=1, max_length=128)
+    lease_token: str = Field(..., min_length=1, max_length=64)
+    is_sensitive: bool
+    primary_request_type: str | None = None
+    intent: str | None = Field(default=None, max_length=100)
+    intent_confidence: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    multiple_requests_detected: bool = False
+    needs_clarification: bool = False
+
+    @field_validator("event_id", "workflow_execution_id", "lease_token")
+    @classmethod
+    def validate_non_blank_identifiers(cls, v: str) -> str:
+        stripped = v.strip()
+        if not stripped:
+            raise ValueError("Identifier must not be blank or whitespace-only")
+        return stripped
+
+    @field_validator("primary_request_type")
+    @classmethod
+    def validate_primary_request_type(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        normalized = v.strip().upper()
+        if normalized not in ALLOWED_PRIMARY_REQUEST_TYPE_CODES:
+            raise ValueError(
+                f"Invalid primary_request_type '{v}'. Allowed: {sorted(ALLOWED_PRIMARY_REQUEST_TYPE_CODES)}"
+            )
+        return normalized
+
+
+class Agent1ResultPersistResponse(BaseModel):
+    message_id: str
+    conversation_id: str
+    event_id: str
+    workflow_execution_id: str
+    persisted_is_sensitive: bool
+    already_persisted: bool
 
 
 class AICallbackRequest(BaseModel):
@@ -140,7 +196,8 @@ class AICallbackRequest(BaseModel):
     lease_token: str | None = Field(default=None, min_length=1, max_length=64)
     processing_status: ProcessingStatus
     assistant_reply: str | None = None
-    source_references: list[SourceReference] | None = None
+    source_references: list[SourceReference] | None = Field(default=None, max_length=20)
+    retrieval_receipt: str | None = Field(default=None, max_length=16384)
     intent: str | None = Field(default=None, max_length=100)
     primary_request_type: str | None = None
     intent_confidence: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
@@ -150,6 +207,13 @@ class AICallbackRequest(BaseModel):
     clarification_questions: list[str] | None = Field(default=None, max_length=5)
     requires_human_intervention: bool = False
     is_sensitive: bool = False
+    answer_status: str | None = None
+    can_answer: bool | None = None
+    evidence_sufficiency: str | None = Field(default=None, max_length=40)
+    evidence_confidence: float | None = Field(default=None, ge=0.0, le=1.0, allow_inf_nan=False)
+    evidence_conflict_detected: bool = False
+    conflicting_document_ids: list[str] | None = Field(default=None, max_length=20)
+    proposed_priority: str | None = Field(default=None, pattern="^(LOW|MEDIUM|HIGH|URGENT)$")
     recommended_category_code: str | None = None
     recommended_department_code: str | None = None
     proposed_title: str | None = None
@@ -176,6 +240,18 @@ class AICallbackRequest(BaseModel):
         if normalized not in ALLOWED_PRIMARY_REQUEST_TYPE_CODES:
             raise ValueError(
                 f"Invalid primary_request_type '{v}'. Allowed: {sorted(ALLOWED_PRIMARY_REQUEST_TYPE_CODES)}"
+            )
+        return normalized
+
+    @field_validator("answer_status")
+    @classmethod
+    def validate_answer_status(cls, v: str | None) -> str | None:
+        if v is None:
+            return None
+        normalized = v.strip().upper()
+        if normalized not in ALLOWED_ANSWER_STATUS_CODES:
+            raise ValueError(
+                f"Invalid answer_status '{v}'. Allowed: {sorted(ALLOWED_ANSWER_STATUS_CODES)}"
             )
         return normalized
 

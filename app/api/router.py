@@ -5,6 +5,7 @@ from fastapi.responses import JSONResponse
 from sqlalchemy import text
 from sqlalchemy.orm import Session
 
+from app.agents.router import router as internal_agents_router
 from app.core.database import get_db
 from app.modules.ai_conversations.router import router as ai_conversations_router
 from app.modules.auth.router import router as auth_router
@@ -40,3 +41,4 @@ api_router.include_router(ai_conversations_router)
 api_router.include_router(tickets_router)
 api_router.include_router(notifications_router)
 api_router.include_router(reporting_router)
+api_router.include_router(internal_agents_router)

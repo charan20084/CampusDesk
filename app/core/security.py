@@ -167,3 +167,82 @@ def verify_n8n_signature(
         return False
     expected = sign_n8n_payload(raw_body, secret, timestamp)
     return hmac.compare_digest(expected, provided_signature.strip())
+
+
+MAX_RETRIEVAL_RECEIPT_CHARS = 16384
+MAX_RETRIEVAL_RECEIPT_HITS = 20
+
+
+def sign_retrieval_receipt(payload: dict[str, Any], secret: str) -> str:
+    """Sign a canonical JSON retrieval receipt payload with HMAC-SHA256."""
+    canonical_bytes = json.dumps(
+        payload,
+        sort_keys=True,
+        separators=(",", ":"),
+        ensure_ascii=False,
+    ).encode("utf-8")
+    payload_b64 = _b64url_encode(canonical_bytes)
+    sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    return f"{payload_b64}.{_b64url_encode(sig)}"
+
+
+def verify_retrieval_receipt(
+    receipt: str,
+    secret: str,
+    *,
+    now: datetime | None = None,
+) -> dict[str, Any]:
+    """Verify an HMAC-SHA256 signed retrieval receipt and validate timestamps and structure."""
+    if not isinstance(receipt, str) or len(receipt) > MAX_RETRIEVAL_RECEIPT_CHARS:
+        raise ValueError("Retrieval receipt exceeds maximum allowed length")
+
+    parts = receipt.strip().split(".")
+    if len(parts) != 2:
+        raise ValueError("Invalid retrieval receipt format")
+
+    payload_b64, sig_b64 = parts
+    expected_sig = hmac.new(
+        secret.encode("utf-8"),
+        payload_b64.encode("ascii"),
+        hashlib.sha256,
+    ).digest()
+    try:
+        provided_sig = _b64url_decode(sig_b64)
+        if not hmac.compare_digest(expected_sig, provided_sig):
+            raise ValueError("Invalid retrieval receipt signature")
+        payload = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except ValueError:
+        raise
+    except Exception as exc:
+        raise ValueError("Malformed retrieval receipt payload") from exc
+
+    if not isinstance(payload, dict):
+        raise ValueError("Malformed retrieval receipt payload")
+
+    now_ts = (now or datetime.now(timezone.utc)).timestamp()
+    exp = payload.get("exp")
+    if isinstance(exp, bool) or not isinstance(exp, (int, float)) or now_ts >= exp:
+        raise ValueError("Retrieval receipt has expired")
+
+    iat = payload.get("iat")
+    if isinstance(iat, bool) or not isinstance(iat, (int, float)) or iat > now_ts + 60:
+        raise ValueError("Invalid retrieval receipt issued-at claim")
+
+    hits = payload.get("hits")
+    if not isinstance(hits, list) or len(hits) > MAX_RETRIEVAL_RECEIPT_HITS:
+        raise ValueError("Invalid retrieval receipt hits structure or count")
+    for item in hits:
+        if (
+            not isinstance(item, dict)
+            or not isinstance(item.get("chunk_id"), str)
+            or not item["chunk_id"].strip()
+            or not isinstance(item.get("document_id"), str)
+            or not item["document_id"].strip()
+        ):
+            raise ValueError("Invalid retrieval receipt hit entry")
+
+    return payload

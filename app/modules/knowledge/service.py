@@ -1,8 +1,9 @@
 from __future__ import annotations
 
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from sqlalchemy.orm import Session
 
+from app.core.config import get_settings
 from app.core.embeddings import (
     EmbeddingError,
     EmbeddingProvider,
@@ -11,6 +12,7 @@ from app.core.embeddings import (
 )
 from app.core.exceptions import AppException, NotFoundError, ValidationError
 from app.core.n8n_client import N8nWebhookDispatcher, WorkflowDispatcher
+from app.core.security import sign_retrieval_receipt
 from app.modules.knowledge.models import (
     DocumentApprovalStatus,
     DocumentChunk,
@@ -195,10 +197,17 @@ class KnowledgeService:
         query: str,
         top_k: int = 5,
         min_similarity: float | None = None,
+        *,
+        conversation_id: str | None = None,
+        message_id: str | None = None,
+        event_id: str | None = None,
     ) -> KnowledgeSearchResponse:
         normalized_query = query.strip()
         if len(normalized_query) < 2:
             raise ValidationError("Search query must contain at least 2 non-whitespace characters")
+
+        if bool(message_id) != bool(event_id):
+            raise ValidationError("message_id and event_id must both be provided when requesting a retrieval receipt")
 
         try:
             query_embedding = self._get_embedding_provider().embed_query(normalized_query)
@@ -227,10 +236,38 @@ class KnowledgeService:
             )
             for chunk, doc, score in rows
         ]
+        retrieval_receipt: str | None = None
+        if message_id and event_id:
+            settings = get_settings()
+            now = datetime.now(timezone.utc)
+            ttl = max(settings.ai_message_lease_seconds, settings.n8n_signature_ttl_seconds)
+            receipt_payload = {
+                "v": 1,
+                "conversation_id": conversation_id,
+                "message_id": message_id,
+                "event_id": event_id,
+                "iat": int(now.timestamp()),
+                "exp": int((now + timedelta(seconds=ttl)).timestamp()),
+                "hits": [
+                    {
+                        "chunk_id": h.chunk_id,
+                        "document_id": h.document_id,
+                        "document_title": h.document_title,
+                        "source_uri": h.source_uri,
+                        "version": h.version,
+                        "chunk_index": h.chunk_index,
+                        "similarity_score": h.similarity_score,
+                    }
+                    for h in hits
+                ],
+            }
+            retrieval_receipt = sign_retrieval_receipt(receipt_payload, settings.n8n_webhook_secret)
+
         return KnowledgeSearchResponse(
             query=normalized_query,
             total_hits=len(hits),
             hits=hits,
+            retrieval_receipt=retrieval_receipt,
         )
 
     def get_document(self, document_id: str) -> KnowledgeDocument:

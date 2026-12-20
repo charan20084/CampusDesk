@@ -49,6 +49,11 @@ class Settings(BaseSettings):
     gemini_agent1_max_retries: int = 2
     gemini_agent1_temperature: float = 0.0
 
+    gemini_agent2_model: str = "gemini-3.5-flash-lite"
+    gemini_agent2_timeout_seconds: float = 30.0
+    gemini_agent2_max_retries: int = 2
+    gemini_agent2_temperature: float = 0.0
+
     @field_validator("ai_message_ack_lease_seconds")
     @classmethod
     def validate_ai_message_ack_lease_seconds(cls, v: int) -> int:
@@ -70,18 +75,18 @@ class Settings(BaseSettings):
             raise ValueError("Lease renewal and recovery attempt limits must be between 0 and 20")
         return v
 
-    @field_validator("gemini_agent1_timeout_seconds")
+    @field_validator("gemini_agent1_timeout_seconds", "gemini_agent2_timeout_seconds")
     @classmethod
-    def validate_gemini_agent1_timeout(cls, v: float) -> float:
+    def validate_gemini_agent_timeout(cls, v: float) -> float:
         if v < 1.0 or v > 120.0:
-            raise ValueError("gemini_agent1_timeout_seconds must be between 1.0 and 120.0")
+            raise ValueError("gemini_agent timeout_seconds must be between 1.0 and 120.0")
         return v
 
-    @field_validator("gemini_agent1_max_retries")
+    @field_validator("gemini_agent1_max_retries", "gemini_agent2_max_retries")
     @classmethod
-    def validate_gemini_agent1_retries(cls, v: int) -> int:
+    def validate_gemini_agent_retries(cls, v: int) -> int:
         if v < 0 or v > 5:
-            raise ValueError("gemini_agent1_max_retries must be between 0 and 5")
+            raise ValueError("gemini_agent max_retries must be between 0 and 5")
         return v
 
     @field_validator("gemini_max_input_tokens")

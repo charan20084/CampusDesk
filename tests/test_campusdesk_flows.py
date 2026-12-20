@@ -136,7 +136,6 @@ def test_ai_async_202_idempotent_callback_and_ticket_confirmation(
         "lease_token": lease_token,
         "processing_status": "COMPLETED",
         "assistant_reply": "This requires IT Support intervention. Would you like to create a ticket?",
-        "source_references": [{"document_id": "doc-1", "title": "IT Policy", "chunk_index": 0}],
         "intent": "NETWORK_OUTAGE",
         "requires_human_intervention": True,
         "is_sensitive": False,

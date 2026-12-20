@@ -19,6 +19,7 @@ from app.modules.ai_conversations.models import (
     TicketDraft,
     TicketDraftStatus,
 )
+from app.modules.knowledge.models import DocumentChunk, KnowledgeDocument
 
 logger = logging.getLogger(__name__)
 
@@ -749,6 +750,205 @@ class ConversationRepository:
             status_code=409,
             code="LEASE_RENEWAL_CONFLICT",
         )
+
+    def persist_agent1_result(
+        self,
+        *,
+        conversation_id: str,
+        message_id: str,
+        event_id: str,
+        workflow_execution_id: str,
+        lease_token: str,
+        is_sensitive: bool,
+        primary_request_type: str | None = None,
+        intent: str | None = None,
+        intent_confidence: float | None = None,
+        multiple_requests_detected: bool = False,
+        needs_clarification: bool = False,
+    ) -> tuple[AIMessage, bool, bool]:
+        """Atomically persist Agent 1's sensitivity and summary into USER message metadata."""
+        conv = self.get_conversation(conversation_id)
+        if not conv:
+            raise NotFoundError("Conversation not found")
+        if conv.status in (ConversationStatus.ARCHIVED, ConversationStatus.ESCALATED_TO_TICKET):
+            raise ValidationError(
+                f"Cannot persist Agent 1 result in a {conv.status.value} conversation"
+            )
+
+        msg = self.get_message(message_id)
+        if not msg or msg.conversation_id != conversation_id:
+            raise NotFoundError("AIMessage not found in this conversation")
+        if msg.sender_type != MessageSenderType.USER:
+            raise ValidationError("Agent 1 result can only be persisted on USER messages")
+        if not msg.requires_claim_lease:
+            raise AppException(
+                "Legacy message does not use claim leases",
+                status_code=422,
+                code="LEGACY_MESSAGE_NO_LEASE",
+            )
+
+        event = self.db.get(OutboxEvent, event_id)
+        if not event:
+            raise NotFoundError("OutboxEvent not found")
+        if event.aggregate_type != "AI_MESSAGE" or event.aggregate_id != message_id:
+            raise ValidationError("OutboxEvent does not match the target AIMessage")
+        if msg.current_outbox_event_id != event_id:
+            raise AppException(
+                "OutboxEvent is stale for this AIMessage",
+                status_code=409,
+                code="STALE_OUTBOX_EVENT",
+            )
+        if event.status not in (OutboxStatus.PROCESSING, OutboxStatus.PROCESSED):
+            raise AppException(
+                f"OutboxEvent status '{event.status.value}' cannot accept Agent 1 result",
+                status_code=409,
+                code="INVALID_OUTBOX_EVENT_STATUS",
+            )
+
+        now = datetime.now(timezone.utc)
+        self._raise_if_lease_not_active(
+            msg,
+            event_id=event_id,
+            workflow_execution_id=workflow_execution_id,
+            lease_token=lease_token,
+            now=now,
+        )
+
+        existing_meta = dict(msg.analysis_metadata or {})
+        existing_agent1 = existing_meta.get("agent1_result")
+        if (
+            isinstance(existing_agent1, dict)
+            and existing_agent1.get("event_id") == event_id
+            and existing_agent1.get("workflow_execution_id") == workflow_execution_id
+        ):
+            existing_sensitive = bool(existing_agent1.get("is_sensitive", False))
+            effective_sensitive = existing_sensitive or bool(is_sensitive)
+            if existing_sensitive or not effective_sensitive:
+                return msg, existing_sensitive, True
+
+        effective_sensitive = bool(is_sensitive)
+        if isinstance(existing_agent1, dict):
+            effective_sensitive = bool(existing_agent1.get("is_sensitive", False)) or effective_sensitive
+
+        existing_meta["agent1_result"] = {
+            "event_id": event_id,
+            "workflow_execution_id": workflow_execution_id,
+            "is_sensitive": effective_sensitive,
+            "primary_request_type": primary_request_type,
+            "intent": intent,
+            "intent_confidence": intent_confidence,
+            "multiple_requests_detected": bool(multiple_requests_detected),
+            "needs_clarification": bool(needs_clarification),
+            "persisted_at": now.isoformat(),
+        }
+
+        try:
+            res = self.db.execute(
+                update(AIMessage)
+                .where(
+                    AIMessage.id == message_id,
+                    AIMessage.conversation_id == conversation_id,
+                    AIMessage.sender_type == MessageSenderType.USER,
+                    AIMessage.requires_claim_lease.is_(True),
+                    AIMessage.current_outbox_event_id == event_id,
+                    AIMessage.processing_status == ProcessingStatus.PROCESSING,
+                    AIMessage.workflow_execution_id == workflow_execution_id,
+                    AIMessage.lease_token == lease_token,
+                    AIMessage.lease_expires_at.is_not(None),
+                    AIMessage.lease_expires_at > now,
+                )
+                .values(
+                    analysis_metadata=existing_meta,
+                    updated_at=now,
+                )
+                .execution_options(synchronize_session=False)
+            )
+            if (res.rowcount or 0) == 1:
+                self.db.commit()
+                self.db.expire(msg)
+                updated = self.get_message(message_id)
+                assert updated is not None
+                return updated, effective_sensitive, False
+
+            self.db.rollback()
+        except Exception:
+            self.db.rollback()
+            raise
+
+        refreshed = self.get_message(message_id)
+        if not refreshed:
+            raise NotFoundError("AIMessage not found")
+        self._raise_if_lease_not_active(
+            refreshed,
+            event_id=event_id,
+            workflow_execution_id=workflow_execution_id,
+            lease_token=lease_token,
+            now=now,
+        )
+        raise AppException(
+            "AIMessage lease was modified concurrently",
+            status_code=409,
+            code="AGENT1_PERSIST_CONFLICT",
+        )
+
+    def assert_active_lease(
+        self,
+        msg: AIMessage,
+        *,
+        event_id: str,
+        workflow_execution_id: str,
+        lease_token: str,
+        now: datetime | None = None,
+    ) -> None:
+        """Publicly verify that an AIMessage has an active matching processing lease."""
+        self._raise_if_lease_not_active(
+            msg,
+            event_id=event_id,
+            workflow_execution_id=workflow_execution_id,
+            lease_token=lease_token,
+            now=now or datetime.now(timezone.utc),
+        )
+
+    def _raise_if_lease_not_active(
+        self,
+        msg: AIMessage,
+        *,
+        event_id: str,
+        workflow_execution_id: str,
+        lease_token: str,
+        now: datetime,
+    ) -> None:
+        if msg.processing_status == ProcessingStatus.COMPLETED:
+            raise AppException("AIMessage is already completed", status_code=409, code="ALREADY_COMPLETED")
+        if msg.processing_status == ProcessingStatus.FAILED:
+            raise AppException("AIMessage has already failed", status_code=409, code="ALREADY_FAILED")
+        if msg.processing_status != ProcessingStatus.PROCESSING or msg.lease_token is None:
+            raise AppException("AIMessage is not actively claimed", status_code=409, code="MESSAGE_NOT_CLAIMED")
+        if msg.current_outbox_event_id != event_id:
+            raise AppException("OutboxEvent is stale for this AIMessage", status_code=409, code="STALE_OUTBOX_EVENT")
+        if msg.workflow_execution_id != workflow_execution_id:
+            raise AppException(
+                "Workflow execution ID does not match active lease",
+                status_code=409,
+                code="EXECUTION_MISMATCH",
+            )
+        if not hmac.compare_digest(msg.lease_token, lease_token):
+            raise AppException("Invalid lease token", status_code=409, code="INVALID_LEASE_TOKEN")
+        if msg.lease_expires_at is None or self._as_utc(msg.lease_expires_at) <= now:
+            raise AppException("AIMessage lease has expired", status_code=409, code="LEASE_EXPIRED")
+
+    def get_chunks_with_documents(
+        self, chunk_ids: list[str]
+    ) -> dict[str, tuple[DocumentChunk, KnowledgeDocument]]:
+        if not chunk_ids:
+            return {}
+        stmt = (
+            select(DocumentChunk, KnowledgeDocument)
+            .join(KnowledgeDocument, DocumentChunk.document_id == KnowledgeDocument.id)
+            .where(DocumentChunk.id.in_(chunk_ids))
+        )
+        rows = self.db.execute(stmt).all()
+        return {chunk.id: (chunk, doc) for chunk, doc in rows}
 
     def _raise_if_not_renewable(
         self,

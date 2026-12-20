@@ -6,6 +6,8 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.dependencies import get_current_user, verify_n8n_request
 from app.modules.ai_conversations.schemas import (
+    Agent1ResultPersistRequest,
+    Agent1ResultPersistResponse,
     AICallbackRequest,
     AIMessageResponse,
     ConfirmTicketDraftRequest,
@@ -154,6 +156,24 @@ def renew_message_lease_for_n8n(
         event_id=payload.event_id,
         workflow_execution_id=payload.workflow_execution_id,
         lease_token=payload.lease_token,
+    )
+
+
+@router.post(
+    "/internal/conversations/{conversation_id}/messages/{message_id}/agent1-result",
+    response_model=Agent1ResultPersistResponse,
+    dependencies=[Depends(verify_n8n_request)],
+)
+def persist_agent1_result_for_n8n(
+    conversation_id: str,
+    message_id: str,
+    payload: Agent1ResultPersistRequest,
+    db: Session = Depends(get_db),
+) -> Agent1ResultPersistResponse:
+    return ConversationService(db).persist_agent1_result(
+        conversation_id=conversation_id,
+        message_id=message_id,
+        payload=payload,
     )
 
 
